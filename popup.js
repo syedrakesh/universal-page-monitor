@@ -245,7 +245,8 @@ function render(config, state, busy) {
     els.toggleBtn.className = "primary";
   }
 
-  els.toggleBtn.disabled = busy;
+  // Always allow Stop Monitor even while a background check is in flight.
+  els.toggleBtn.disabled = Boolean(busy && !state.running);
   els.checkAllBtn.disabled = busy;
 
   renderPages(config, state, busy);
@@ -293,7 +294,9 @@ async function refresh() {
 
 async function runAction(type, payload = {}, successMsg = "") {
   showBanner("");
-  els.toggleBtn.disabled = true;
+  if (type !== "STOP_MONITOR") {
+    els.toggleBtn.disabled = true;
+  }
   els.checkAllBtn.disabled = true;
   try {
     const resp = await chrome.runtime.sendMessage({ type, ...payload });

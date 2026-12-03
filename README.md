@@ -46,6 +46,12 @@ A Chrome Manifest V3 extension that monitors one or more web pages inside your l
 3. Configure **Global Polling & Best Practices** and **Notifications & Webhooks**, then click **Save Settings**.
 4. Click **Test Alerts** to verify desktop, sound, and webhook delivery, then click **Start Monitor** in the popup.
 
+## Exporting & Importing Configuration
+
+From **Settings / Pages -> Backup & Restore Configuration**:
+- **Export Configuration**: Downloads a JSON backup (`universal-page-monitor-config-*.json`) of all monitored pages, polling rules, and alert preferences. Webhook URLs and Telegram bot tokens are redacted by default unless you check **Include webhook URLs & Telegram bot tokens in exported JSON**.
+- **Import Configuration**: Restores a previously exported configuration JSON (also supports legacy single-target configs or JSON report files). Importing a redacted backup preserves any webhook settings already saved in your browser.
+
 ## Exporting Reports
 
 From the toolbar popup (**Recent Checks** header) or **Settings -> Reports & History Export**:

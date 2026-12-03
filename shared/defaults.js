@@ -303,3 +303,72 @@ export function validateConfig(cfg) {
   }
   return null;
 }
+
+export function serializeConfigForExport(config, { includeSecrets = false } = {}) {
+  const normalized = mergeConfig(config);
+  const copy = structuredClone(normalized);
+  if (!includeSecrets && copy.notifications?.webhooks) {
+    copy.notifications.webhooks = {
+      discord: { enabled: false, webhookUrl: "" },
+      slack: { enabled: false, webhookUrl: "" },
+      telegram: { enabled: false, botToken: "", chatId: "" },
+      generic: { enabled: false, url: "" },
+    };
+  }
+  return JSON.stringify(
+    {
+      configVersion: 1,
+      exportedAt: new Date().toISOString(),
+      secretsRedacted: !includeSecrets,
+      config: copy,
+    },
+    null,
+    2
+  );
+}
+
+export function parseImportedConfig(rawText, existingConfig = null) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    return { ok: false, error: `Invalid JSON file: ${err?.message || err}` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: "Configuration JSON must be an object." };
+  }
+
+  const candidate =
+    parsed.config && typeof parsed.config === "object" ? parsed.config : parsed;
+  if (
+    !candidate.pages &&
+    !candidate.target &&
+    !candidate.polling &&
+    !candidate.notifications
+  ) {
+    return {
+      ok: false,
+      error: "File does not look like a Universal Page Monitor configuration.",
+    };
+  }
+
+  const merged = mergeConfig(candidate);
+  if (
+    parsed.secretsRedacted === true &&
+    existingConfig?.notifications?.webhooks &&
+    !candidate.notifications?.webhooks?.discord?.webhookUrl &&
+    !candidate.notifications?.webhooks?.slack?.webhookUrl &&
+    !candidate.notifications?.webhooks?.telegram?.botToken &&
+    !candidate.notifications?.webhooks?.generic?.url
+  ) {
+    merged.notifications.webhooks = structuredClone(
+      existingConfig.notifications.webhooks
+    );
+  }
+
+  const validationError = validateConfig(merged);
+  if (validationError) {
+    return { ok: false, error: validationError };
+  }
+  return { ok: true, config: merged };
+}

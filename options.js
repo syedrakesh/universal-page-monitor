@@ -2,6 +2,8 @@ import {
   createPageConfig,
   DEFAULT_CONFIG,
   mergeConfig,
+  parseImportedConfig,
+  serializeConfigForExport,
 } from "./shared/defaults.js";
 import {
   buildCsvReport,
@@ -449,6 +451,7 @@ $("saveBtn").addEventListener("click", async () => {
     showBanner(resp?.error || "Could not save settings.", true);
     return;
   }
+  loadedConfig = resp.config || cfg;
   showBanner(
     granted
       ? "Settings saved."
@@ -459,6 +462,7 @@ $("saveBtn").addEventListener("click", async () => {
 $("resetBtn").addEventListener("click", async () => {
   const resp = await chrome.runtime.sendMessage({ type: "RESET_CONFIG" });
   if (resp?.ok) {
+    loadedConfig = resp.config;
     populateForm(resp.config);
     showBanner("Settings reset to defaults.");
   }
@@ -509,6 +513,78 @@ $("clearHistoryBtn").addEventListener("click", async () => {
     loadedState = resp.state;
     renderReportSummary(loadedConfig, loadedState);
     showBanner("Check history cleared.");
+  }
+});
+
+$("exportConfigBtn").addEventListener("click", () => {
+  const cfg = readForm();
+  const includeSecrets = Boolean($("includeSecretsInExport")?.checked);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  triggerFileDownload(
+    `universal-page-monitor-config-${stamp}.json`,
+    serializeConfigForExport(cfg, { includeSecrets }),
+    "application/json;charset=utf-8"
+  );
+  showBanner(
+    includeSecrets
+      ? "Exported full configuration (including webhook secrets)."
+      : "Exported configuration (webhook secrets redacted)."
+  );
+});
+
+$("importConfigBtn").addEventListener("click", () => {
+  $("importConfigFile").value = "";
+  $("importConfigFile").click();
+});
+
+$("importConfigFile").addEventListener("change", async (event) => {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    const parsed = parseImportedConfig(rawText, loadedConfig);
+    if (!parsed.ok) {
+      showBanner(parsed.error || "Invalid configuration file.", true);
+      return;
+    }
+
+    const importedCfg = parsed.config;
+    const missingOrigins = collectNeededOrigins(importedCfg).filter(
+      (o) => !grantedOnLoad.has(o)
+    );
+    let granted = true;
+    if (missingOrigins.length > 0 && chrome.permissions?.request) {
+      try {
+        granted = await chrome.permissions.request({ origins: missingOrigins });
+        if (granted) {
+          missingOrigins.forEach((o) => grantedOnLoad.add(o));
+        }
+      } catch {
+        granted = false;
+      }
+    }
+
+    const resp = await chrome.runtime.sendMessage({
+      type: "SAVE_CONFIG",
+      config: importedCfg,
+    });
+    if (!resp?.ok) {
+      showBanner(resp?.error || "Could not apply imported configuration.", true);
+      return;
+    }
+
+    loadedConfig = resp.config || importedCfg;
+    populateForm(loadedConfig);
+    renderReportSummary(loadedConfig, loadedState);
+    showBanner(
+      granted
+        ? `Imported configuration (${loadedConfig.pages.length} page${
+            loadedConfig.pages.length === 1 ? "" : "s"
+          }).`
+        : `Imported ${loadedConfig.pages.length} page(s). Click 'Save Settings' to grant Chrome access for newly added URLs.`
+    );
+  } catch (err) {
+    showBanner(`Import failed: ${err?.message || err}`, true);
   }
 });
 

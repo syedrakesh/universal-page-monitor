@@ -18,6 +18,7 @@ const POLL_ALARM = "page_monitor_poll_alarm";
 const MAX_HISTORY = 500;
 
 let checkInFlight = false;
+let runGeneration = 0;
 const tabStatusMap = new Map();
 const tabErrorMap = new Map();
 const tabActiveRequests = new Map();
@@ -477,7 +478,13 @@ async function fetchSnapshot(pageCfg, config, state) {
   }
 }
 
-async function checkSinglePage(pageCfg, config, state, { manual = false } = {}) {
+async function checkSinglePage(
+  pageCfg,
+  config,
+  state,
+  { manual = false, isAborted = () => false } = {}
+) {
+  if (isAborted()) return null;
   if (!state.pageStates[pageCfg.id]) {
     state.pageStates[pageCfg.id] = structuredClone(DEFAULT_PAGE_STATE);
   }
@@ -485,6 +492,7 @@ async function checkSinglePage(pageCfg, config, state, { manual = false } = {}) 
   const prevState = ps.lastState;
 
   let snapshot = await fetchSnapshot(pageCfg, config, state);
+  if (isAborted()) return null;
   let result = classifySnapshot(snapshot, pageCfg);
 
   if (
@@ -494,6 +502,7 @@ async function checkSinglePage(pageCfg, config, state, { manual = false } = {}) 
     pageCfg.confirmDelaySeconds > 0
   ) {
     await sleep(pageCfg.confirmDelaySeconds * 1000);
+    if (isAborted()) return null;
     if (ps.monitoredTabId !== null && ps.monitoredTabId !== undefined) {
       try {
         snapshot = await captureSettledSnapshot(
@@ -509,6 +518,7 @@ async function checkSinglePage(pageCfg, config, state, { manual = false } = {}) 
     } else {
       snapshot = await fetchSnapshot(pageCfg, config, state);
     }
+    if (isAborted()) return null;
     result = classifySnapshot(snapshot, pageCfg);
   }
 
@@ -703,8 +713,16 @@ async function checkSinglePage(pageCfg, config, state, { manual = false } = {}) 
   return { pageId: pageCfg.id, result, snapshot, alerted };
 }
 
+async function clearAllAlarms() {
+  if (typeof chrome.alarms.clearAll === "function") {
+    await chrome.alarms.clearAll();
+  } else {
+    await chrome.alarms.clear(POLL_ALARM);
+  }
+}
+
 async function scheduleNextAlarm(config, state) {
-  await chrome.alarms.clear(POLL_ALARM);
+  await clearAllAlarms();
   if (!state.running) return;
 
   const activeTimes = [];
@@ -743,12 +761,14 @@ async function performChecks({ manual = false, forceAll = false, targetPageId = 
   if (checkInFlight) {
     return { skipped: true, reason: "Check already in progress" };
   }
+  const myGen = runGeneration;
+  const isAborted = () => myGen !== runGeneration;
   checkInFlight = true;
   try {
     const { config, state } = await loadStorage();
 
     if (!manual && !state.running) {
-      await chrome.alarms.clear(POLL_ALARM);
+      await clearAllAlarms();
       return { skipped: true, reason: "Monitor stopped" };
     }
 
@@ -776,6 +796,7 @@ async function performChecks({ manual = false, forceAll = false, targetPageId = 
     const nowMs = Date.now();
     const outcomes = [];
     for (const page of config.pages) {
+      if (isAborted()) break;
       if (targetPageId && page.id !== targetPageId) continue;
       if (!targetPageId && !page.enabled) continue;
       const ps = state.pageStates[page.id];
@@ -787,7 +808,28 @@ async function performChecks({ manual = false, forceAll = false, targetPageId = 
         ps.paused = false;
         ps.pausedReason = null;
       }
-      outcomes.push(await checkSinglePage(page, config, state, { manual }));
+      const outcome = await checkSinglePage(page, config, state, {
+        manual,
+        isAborted,
+      });
+      if (outcome) outcomes.push(outcome);
+    }
+
+    if (isAborted()) {
+      await clearAllAlarms();
+      return { aborted: true, outcomes };
+    }
+
+    // Re-read running flag so STOP_MONITOR during an in-flight check is never overwritten.
+    const latest = await loadStorage();
+    state.running = latest.state.running;
+    if (!state.running) {
+      for (const ps of Object.values(state.pageStates)) {
+        ps.nextCheckAt = null;
+      }
+      await clearAllAlarms();
+      await saveState(config, state);
+      return { aborted: true, outcomes };
     }
 
     await scheduleNextAlarm(config, state);
@@ -864,6 +906,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         };
       }
       case "START_MONITOR": {
+        runGeneration += 1;
         const { config, state } = await loadStorage();
         const err = validateConfig(config);
         if (err) return { ok: false, error: err };
@@ -877,11 +920,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             state.pageStates[page.id].pausedReason = null;
           }
         }
+        await scheduleNextAlarm(config, state);
         await saveState(config, state);
-        const outcome = await performChecks({ manual: true, forceAll: true });
-        return { ok: true, outcome };
+        void performChecks({ manual: true, forceAll: true });
+        return { ok: true, started: true };
       }
       case "STOP_MONITOR": {
+        runGeneration += 1;
         const { config, state } = await loadStorage();
         state.running = false;
         for (const ps of Object.values(state.pageStates)) {
@@ -889,7 +934,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           ps.pausedReason = null;
           ps.nextCheckAt = null;
         }
-        await chrome.alarms.clear(POLL_ALARM);
+        await clearAllAlarms();
         await saveState(config, state);
         return { ok: true, state };
       }
@@ -1007,9 +1052,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return { ok: true, config: merged, state: nextState };
       }
       case "RESET_CONFIG": {
+        runGeneration += 1;
         const defaults = structuredClone(DEFAULT_CONFIG);
         const nextState = migrateState({}, defaults);
-        await chrome.alarms.clear(POLL_ALARM);
+        await clearAllAlarms();
         await chrome.storage.local.set({ config: defaults });
         await saveState(defaults, nextState);
         return { ok: true, config: defaults, state: nextState };

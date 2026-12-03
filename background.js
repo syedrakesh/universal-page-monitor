@@ -14,8 +14,8 @@ import {
   shouldAlertAvailable,
 } from "./shared/polling.js";
 
-const POLL_ALARM = "omni_tts_poll_alarm";
-const MAX_HISTORY = 80;
+const POLL_ALARM = "page_monitor_poll_alarm";
+const MAX_HISTORY = 500;
 
 let checkInFlight = false;
 const tabStatusMap = new Map();
@@ -184,7 +184,7 @@ async function dispatchAlerts(event, notificationsCfg) {
   const outcomes = {};
 
   if (shouldSendDesktop(event.eventType, notificationsCfg)) {
-    const notifId = `omni::${event.pageId || "global"}::${Date.now()}`;
+    const notifId = `page_monitor::${event.pageId || "global"}::${Date.now()}`;
     try {
       await chrome.notifications.create(notifId, {
         type: "basic",

@@ -33,7 +33,12 @@
     <div class="card">
       <div class="header-row">
         <h2>Recent Checks</h2>
-        <button id="clearHistoryBtn" class="mini-btn">Clear</button>
+        <div class="btn-row">
+          <button id="exportCsvBtn" class="mini-btn" title="Export check log as CSV">CSV</button>
+          <button id="exportJsonBtn" class="mini-btn" title="Export report as JSON">JSON</button>
+          <button id="exportMdBtn" class="mini-btn" title="Export Markdown summary report">Report</button>
+          <button id="clearHistoryBtn" class="mini-btn">Clear</button>
+        </div>
       </div>
       <ul id="historyList" class="history-list">
         <li class="muted">No checks recorded yet.</li>

@@ -13,7 +13,6 @@
     "webRequest"
   ],
   "host_permissions": [
-    "https://www.multimango.com/*",
     "https://discord.com/*",
     "https://discordapp.com/*",
     "https://hooks.slack.com/*",

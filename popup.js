@@ -1,3 +1,10 @@
+import {
+  buildCsvReport,
+  buildJsonReport,
+  buildMarkdownReport,
+  triggerFileDownload,
+} from "./shared/report.js";
+
 const els = {
   runPill: document.getElementById("runPill"),
   summaryLine: document.getElementById("summaryLine"),
@@ -7,6 +14,9 @@ const els = {
   testNotifyBtn: document.getElementById("testNotifyBtn"),
   optionsBtn: document.getElementById("optionsBtn"),
   addPageShortcutBtn: document.getElementById("addPageShortcutBtn"),
+  exportCsvBtn: document.getElementById("exportCsvBtn"),
+  exportJsonBtn: document.getElementById("exportJsonBtn"),
+  exportMdBtn: document.getElementById("exportMdBtn"),
   clearHistoryBtn: document.getElementById("clearHistoryBtn"),
   pagesList: document.getElementById("pagesList"),
   historyList: document.getElementById("historyList"),
@@ -311,6 +321,35 @@ els.testNotifyBtn.addEventListener("click", () =>
 els.clearHistoryBtn.addEventListener("click", () => runAction("CLEAR_HISTORY"));
 els.optionsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
 els.addPageShortcutBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+function exportReport(format) {
+  if (!latestConfig || !latestState) return;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  if (format === "csv") {
+    triggerFileDownload(
+      `page-monitor-checks-${stamp}.csv`,
+      buildCsvReport(latestState),
+      "text/csv;charset=utf-8"
+    );
+  } else if (format === "json") {
+    triggerFileDownload(
+      `page-monitor-report-${stamp}.json`,
+      buildJsonReport(latestConfig, latestState),
+      "application/json;charset=utf-8"
+    );
+  } else {
+    triggerFileDownload(
+      `page-monitor-report-${stamp}.md`,
+      buildMarkdownReport(latestConfig, latestState),
+      "text/markdown;charset=utf-8"
+    );
+  }
+  showBanner(`Exported ${format.toUpperCase()} report.`);
+}
+
+els.exportCsvBtn.addEventListener("click", () => exportReport("csv"));
+els.exportJsonBtn.addEventListener("click", () => exportReport("json"));
+els.exportMdBtn.addEventListener("click", () => exportReport("md"));
 
 chrome.storage.onChanged.addListener(() => {
   refresh();

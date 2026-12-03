@@ -2,7 +2,7 @@ export const DEFAULT_PAGE_FIELDS = {
   id: "page-1",
   name: "Watched Page",
   enabled: true,
-  url: "https://www.multimango.com/tasks/260209-omni-tts-elo",
+  url: "https://example.com/status",
   watchedPhrases: ["You're all caught up"],
   triggerMode: "when_absent", // "when_absent" | "when_present"
   caseSensitive: false,

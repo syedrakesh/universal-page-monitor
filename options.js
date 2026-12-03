@@ -3,10 +3,19 @@ import {
   DEFAULT_CONFIG,
   mergeConfig,
 } from "./shared/defaults.js";
+import {
+  buildCsvReport,
+  buildJsonReport,
+  buildMarkdownReport,
+  buildSummaryStats,
+  triggerFileDownload,
+} from "./shared/report.js";
 
 const $ = (id) => document.getElementById(id);
 let grantedOnLoad = new Set();
 let currentPages = [];
+let loadedConfig = DEFAULT_CONFIG;
+let loadedState = null;
 
 function showBanner(msg, isErr = false) {
   const banner = $("banner");
@@ -384,10 +393,20 @@ async function refreshGrantedOrigins(cfg) {
   grantedOnLoad = next;
 }
 
+function renderReportSummary(cfg, state) {
+  const el = $("reportSummary");
+  if (!el) return;
+  const stats = buildSummaryStats(cfg, state || {});
+  el.textContent = `Recorded checks: ${stats.totalRecordedChecks} • Alerts triggered: ${stats.totalAlerts} • Errors/rate limits: ${stats.totalErrors}`;
+}
+
 async function load() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_STATUS" });
   const cfg = resp?.ok ? resp.config : DEFAULT_CONFIG;
+  loadedConfig = cfg;
+  loadedState = resp?.ok ? resp.state : null;
   populateForm(cfg);
+  renderReportSummary(cfg, loadedState);
   await refreshGrantedOrigins(cfg);
 }
 
@@ -399,7 +418,7 @@ $("addPageBtn").addEventListener("click", () => {
       {
         id,
         name: `Page ${currentPages.length + 1}`,
-        url: "https://www.multimango.com/tasks/",
+        url: "https://example.com/page-to-watch",
         intervalSeconds: Number($("intervalSeconds").value) || 60,
       },
       currentPages.length + 1
@@ -451,6 +470,45 @@ $("testNotifyBtn").addEventListener("click", async () => {
     showBanner(`Test alert outcomes: ${JSON.stringify(resp.outcomes)}`);
   } else {
     showBanner(resp?.error || "Test failed.", true);
+  }
+});
+
+async function exportCurrentReport(format) {
+  const resp = await chrome.runtime.sendMessage({ type: "GET_STATUS" });
+  const cfg = resp?.ok ? resp.config : loadedConfig;
+  const st = resp?.ok ? resp.state : loadedState || { history: [] };
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  if (format === "csv") {
+    triggerFileDownload(
+      `page-monitor-checks-${stamp}.csv`,
+      buildCsvReport(st),
+      "text/csv;charset=utf-8"
+    );
+  } else if (format === "json") {
+    triggerFileDownload(
+      `page-monitor-report-${stamp}.json`,
+      buildJsonReport(cfg, st),
+      "application/json;charset=utf-8"
+    );
+  } else {
+    triggerFileDownload(
+      `page-monitor-report-${stamp}.md`,
+      buildMarkdownReport(cfg, st),
+      "text/markdown;charset=utf-8"
+    );
+  }
+  showBanner(`Exported ${format.toUpperCase()} report.`);
+}
+
+$("exportMdBtn").addEventListener("click", () => exportCurrentReport("md"));
+$("exportCsvBtn").addEventListener("click", () => exportCurrentReport("csv"));
+$("exportJsonBtn").addEventListener("click", () => exportCurrentReport("json"));
+$("clearHistoryBtn").addEventListener("click", async () => {
+  const resp = await chrome.runtime.sendMessage({ type: "CLEAR_HISTORY" });
+  if (resp?.ok) {
+    loadedState = resp.state;
+    renderReportSummary(loadedConfig, loadedState);
+    showBanner("Check history cleared.");
   }
 });
 

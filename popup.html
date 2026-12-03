@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Universal Page Monitor</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="popup-body">
+    <div class="card">
+      <div class="header-row">
+        <h1>Universal Page Monitor</h1>
+        <span id="runPill" class="pill">Stopped</span>
+      </div>
+      <div id="summaryLine" class="muted" style="margin-top: 4px;">0 pages configured</div>
+      <div id="banner" class="status-banner"></div>
+
+      <div class="btn-grid">
+        <button id="toggleBtn" class="primary">Start Monitor</button>
+        <button id="checkAllBtn">Check All</button>
+        <button id="testNotifyBtn">Test Alert</button>
+        <button id="optionsBtn">Settings / Pages</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="header-row" style="margin-bottom: 8px;">
+        <h2 style="margin: 0;">Monitored Pages</h2>
+        <button id="addPageShortcutBtn" class="mini-btn">+ Add / Edit</button>
+      </div>
+      <div id="pagesList"></div>
+    </div>
+
+    <div class="card">
+      <div class="header-row">
+        <h2>Recent Checks</h2>
+        <button id="clearHistoryBtn" class="mini-btn">Clear</button>
+      </div>
+      <ul id="historyList" class="history-list">
+        <li class="muted">No checks recorded yet.</li>
+      </ul>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Page Monitor",
+  "version": "0.1.0",
+  "description": "Monitors one or more web pages in your Chrome browser for watched text appearing or disappearing, with configurable frequency, jitter, backoff, and alerts.",
+  "permissions": [
+    "alarms",
+    "notifications",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://www.multimango.com/*",
+    "https://discord.com/*",
+    "https://discordapp.com/*",
+    "https://hooks.slack.com/*",
+    "https://api.telegram.org/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Universal Page Monitor",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_page": "options.html",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Universal Page Monitor — Settings</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="options-body">
+    <div class="card">
+      <div class="header-row">
+        <h1>Universal Page Monitor — Settings</h1>
+        <div class="btn-row">
+          <button id="testNotifyBtn">Test Alerts</button>
+          <button id="resetBtn">Reset Defaults</button>
+          <button id="saveBtn" class="primary">Save Settings</button>
+        </div>
+      </div>
+      <div id="banner" class="status-banner"></div>
+    </div>
+
+    <div class="card">
+      <div class="header-row" style="margin-bottom: 10px;">
+        <h2 style="margin: 0;">Monitored Pages</h2>
+        <button id="addPageBtn" class="primary">+ Add Page</button>
+      </div>
+      <p class="muted" style="margin: 0 0 10px;">
+        Configure as many pages as you want. Each page keeps its own URL, watched phrases, trigger rule, polling interval, and tab state.
+      </p>
+      <div id="pagesContainer"></div>
+    </div>
+
+    <div class="card">
+      <h2>Global Polling &amp; Best Practices</h2>
+      <div class="field-grid">
+        <label class="field">
+          Default interval (seconds)
+          <input id="intervalSeconds" type="number" min="5" step="1" />
+        </label>
+        <label class="field">
+          Guardrail minimum interval (seconds)
+          <input id="minIntervalSeconds" type="number" min="5" step="1" />
+        </label>
+        <label class="field">
+          Random jitter ratio (0.0 – 0.95)
+          <input id="jitterRatio" type="number" min="0" max="0.95" step="0.05" />
+        </label>
+        <label class="field">
+          Exponential backoff multiplier
+          <input id="backoffMultiplier" type="number" min="1" step="0.5" />
+        </label>
+        <label class="field">
+          Max backoff delay (seconds)
+          <input id="maxBackoffSeconds" type="number" min="30" step="30" />
+        </label>
+        <label class="field">
+          Alert cooldown (seconds; 0 = alert every match)
+          <input id="alertCooldownSeconds" type="number" min="0" step="30" />
+        </label>
+        <label class="field">
+          Consecutive error alert threshold
+          <input id="errorAlertThreshold" type="number" min="1" step="1" />
+        </label>
+      </div>
+      <p class="muted" style="margin: 8px 0;">
+        Note: Chrome MV3 background alarms enforce a minimum ~30s cadence when the service worker sleeps. Keep intervals >= 30–60s with jitter.
+      </p>
+      <label class="check"><input id="allowAggressivePolling" type="checkbox" /> Allow interval below guardrail minimum</label>
+      <label class="check"><input id="pauseOnAuthRequired" type="checkbox" /> Pause &amp; alert if login/terms screen appears</label>
+      <label class="check"><input id="pauseOnChallenge" type="checkbox" /> Pause &amp; alert if human verification appears</label>
+      <label class="check"><input id="activeHoursEnabled" type="checkbox" /> Only poll during active local hours</label>
+      <div class="field-grid">
+        <label class="field">
+          Active start (HH:MM)
+          <input id="activeHoursStart" type="time" />
+        </label>
+        <label class="field">
+          Active end (HH:MM)
+          <input id="activeHoursEnd" type="time" />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Notifications &amp; Webhooks</h2>
+      <label class="check"><input id="desktopEnabled" type="checkbox" /> Enable Chrome desktop notifications</label>
+      <label class="check"><input id="notifyOnAvailable" type="checkbox" /> Notify when trigger fires (tasks available / phrase matched)</label>
+      <label class="check"><input id="notifyOnAuthExpired" type="checkbox" /> Notify when login or verification pauses a page</label>
+      <label class="check"><input id="notifyOnError" type="checkbox" /> Notify on repeated errors</label>
+      <label class="check"><input id="soundEnabled" type="checkbox" /> Play audio chime on alert</label>
+      <div class="field-grid" style="margin-bottom: 10px;">
+        <label class="field">
+          Sound repeat count
+          <input id="soundRepeat" type="number" min="1" max="5" step="1" />
+        </label>
+        <label class="field">
+          Sound volume (0.1 – 1.0)
+          <input id="soundVolume" type="number" min="0.1" max="1.0" step="0.1" />
+        </label>
+      </div>
+
+      <label class="check"><input id="discordEnabled" type="checkbox" /> Enable Discord webhook</label>
+      <label class="field" style="margin-bottom: 10px;">
+        Discord Webhook URL
+        <input id="discordUrl" type="url" placeholder="https://discord.com/api/webhooks/..." />
+      </label>
+
+      <label class="check"><input id="slackEnabled" type="checkbox" /> Enable Slack webhook</label>
+      <label class="field" style="margin-bottom: 10px;">
+        Slack Webhook URL
+        <input id="slackUrl" type="url" placeholder="https://hooks.slack.com/services/..." />
+      </label>
+
+      <label class="check"><input id="telegramEnabled" type="checkbox" /> Enable Telegram bot alert</label>
+      <div class="field-grid" style="margin-bottom: 10px;">
+        <label class="field">
+          Telegram Bot Token
+          <input id="telegramToken" type="password" placeholder="123456:ABC..." />
+        </label>
+        <label class="field">
+          Telegram Chat ID
+          <input id="telegramChatId" type="text" placeholder="-1001234567890" />
+        </label>
+      </div>
+
+      <label class="check"><input id="genericEnabled" type="checkbox" /> Enable Generic JSON webhook</label>
+      <label class="field">
+        Generic Webhook URL
+        <input id="genericUrl" type="url" placeholder="https://example.com/hook" />
+      </label>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

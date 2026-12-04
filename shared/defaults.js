@@ -57,6 +57,11 @@ export const DEFAULT_CONFIG = {
     },
     pauseOnAuthRequired: true,
     pauseOnChallenge: true,
+    autoRetryPaused: true,
+    pausedRetryMinutes: 15,
+    pausedRetryMaxMinutes: 60,
+    pausedRetryBackoff: false,
+    notifyOnRecovery: false,
     alertCooldownSeconds: 0,
     errorAlertThreshold: 3,
   },
@@ -80,6 +85,7 @@ export const DEFAULT_CONFIG = {
 export const DEFAULT_PAGE_STATE = {
   paused: false,
   pausedReason: null,
+  pausedRetryCount: 0,
   lastState: null,
   lastReason: null,
   lastHttpStatus: null,
@@ -281,6 +287,12 @@ export function validateConfig(cfg) {
   }
   if (!(cfg.polling.alertCooldownSeconds >= 0)) {
     return "Alert cooldown must be >= 0 seconds.";
+  }
+  if (!(cfg.polling.pausedRetryMinutes >= 1)) {
+    return "Paused retry interval must be >= 1 minute.";
+  }
+  if (!(cfg.polling.pausedRetryMaxMinutes >= cfg.polling.pausedRetryMinutes)) {
+    return "Max paused retry interval must be >= paused retry interval.";
   }
   if (cfg.polling.activeHours.enabled) {
     if (!HHMM_RE.test(cfg.polling.activeHours.start) || !HHMM_RE.test(cfg.polling.activeHours.end)) {

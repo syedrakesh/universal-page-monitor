@@ -5,6 +5,7 @@ export function buildWebhookRequests(event, webhooksCfg) {
   if (webhooksCfg.discord?.enabled && webhooksCfg.discord.webhookUrl) {
     const colorMap = {
       available: 0x22c55e,
+      recovered: 0x0ea5e9,
       auth_expired: 0xf59e0b,
       challenge: 0xef4444,
       error: 0xef4444,

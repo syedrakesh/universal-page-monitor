@@ -9,6 +9,7 @@ import {
 import { buildWebhookRequests } from "./shared/notifier_payloads.js";
 import {
   computeNextDelaySeconds,
+  computePausedRetryDelaySeconds,
   isWithinActiveHours,
   secondsUntilActiveWindow,
   shouldAlertAvailable,
@@ -572,6 +573,7 @@ async function checkSinglePage(
   }
   const ps = state.pageStates[pageCfg.id];
   const prevState = ps.lastState;
+  const wasPaused = Boolean(!manual && ps.paused);
 
   let snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
   if (isAborted()) return null;
@@ -618,30 +620,58 @@ async function checkSinglePage(
   ps.lastFinalUrl = snapshot.finalUrl;
   ps.lastExcerpt = result.excerpt;
 
+  const label = pageCfg.name || pageCfg.url;
+  const phrases = pageCfg.watchedPhrases || [];
+  let alerted = false;
+  let cooldownRemainingSec = 0;
+
   if (
     result.state === PageState.TRANSIENT_ERROR ||
     result.state === PageState.RATE_LIMITED
   ) {
-    ps.consecutiveErrors += 1;
-  } else {
-    ps.consecutiveErrors = 0;
-    if (result.state === PageState.CAUGHT_UP) {
-      ps.paused = false;
-      ps.pausedReason = null;
-      if (ps.lastAlertedEvent === "available") {
-        ps.lastAlertedEvent = null;
-      }
+    if (wasPaused) {
+      ps.paused = true;
+      ps.pausedRetryCount = (ps.pausedRetryCount || 0) + 1;
+    } else {
+      ps.consecutiveErrors += 1;
     }
-  }
-
-  let alerted = false;
-  let cooldownRemainingSec = 0;
-  const label = pageCfg.name || pageCfg.url;
-  const phrases = pageCfg.watchedPhrases || [];
-
-  if (result.state === PageState.TASKS_AVAILABLE) {
+  } else if (result.state === PageState.LOADING) {
+    if (wasPaused) {
+      ps.paused = true;
+      ps.pausedRetryCount = (ps.pausedRetryCount || 0) + 1;
+    } else {
+      ps.consecutiveErrors = 0;
+    }
+  } else if (result.state === PageState.CAUGHT_UP) {
+    ps.consecutiveErrors = 0;
     ps.paused = false;
     ps.pausedReason = null;
+    ps.pausedRetryCount = 0;
+    if (wasPaused || ps.lastAlertedEvent === "available") {
+      ps.lastAlertedEvent = null;
+    }
+    if (wasPaused && config.polling.notifyOnRecovery) {
+      await dispatchAlerts(
+        {
+          eventType: "recovered",
+          pageId: pageCfg.id,
+          pageName: label,
+          title: `[${label}] Recovered — Monitoring Resumed`,
+          message: "Page returned to normal state; regular monitoring resumed.",
+          url: pageCfg.url,
+          state: result.state,
+          timestamp: nowIso,
+          reason: result.reason,
+        },
+        config.notifications
+      );
+      alerted = true;
+    }
+  } else if (result.state === PageState.TASKS_AVAILABLE) {
+    ps.consecutiveErrors = 0;
+    ps.paused = false;
+    ps.pausedReason = null;
+    ps.pausedRetryCount = 0;
     if (
       shouldAlertAvailable(
         ps,
@@ -690,15 +720,34 @@ async function checkSinglePage(
         // ignore
       }
     }
-  } else if (result.state === PageState.AUTH_REQUIRED) {
-    if (ps.lastAlertedEvent !== "auth_expired" || manual) {
+  }
+
+  const gateSpecs = {
+    [PageState.AUTH_REQUIRED]: {
+      eventType: "auth_expired",
+      title: `[${label}] Login Required — Paused`,
+      message: "Sign in or accept terms in this tab, then click Start/Resume.",
+      pauseFlag: "pauseOnAuthRequired",
+    },
+    [PageState.CHALLENGE_OR_BLOCKED]: {
+      eventType: "challenge",
+      title: `[${label}] Verification Required — Paused`,
+      message: "Complete the browser check manually in this tab, then click Resume.",
+      pauseFlag: "pauseOnChallenge",
+    },
+  };
+
+  const gate = gateSpecs[result.state];
+  if (gate) {
+    ps.consecutiveErrors = 0;
+    if (!wasPaused && (ps.lastAlertedEvent !== gate.eventType || manual)) {
       await dispatchAlerts(
         {
-          eventType: "auth_expired",
+          eventType: gate.eventType,
           pageId: pageCfg.id,
           pageName: label,
-          title: `[${label}] Login Required — Paused`,
-          message: "Sign in or accept terms in this tab, then click Start/Resume.",
+          title: gate.title,
+          message: gate.message,
           url: pageCfg.url,
           state: result.state,
           timestamp: nowIso,
@@ -707,40 +756,16 @@ async function checkSinglePage(
         config.notifications
       );
       ps.lastAlertedAt = nowMs;
-      ps.lastAlertedEvent = "auth_expired";
+      ps.lastAlertedEvent = gate.eventType;
       alerted = true;
     }
-    if (config.polling.pauseOnAuthRequired) {
+    if (config.polling[gate.pauseFlag]) {
       ps.paused = true;
       ps.pausedReason = result.reason;
-      ps.nextCheckAt = null;
-    }
-  } else if (result.state === PageState.CHALLENGE_OR_BLOCKED) {
-    if (ps.lastAlertedEvent !== "challenge" || manual) {
-      await dispatchAlerts(
-        {
-          eventType: "challenge",
-          pageId: pageCfg.id,
-          pageName: label,
-          title: `[${label}] Verification Required — Paused`,
-          message: "Complete the browser check manually in this tab, then click Resume.",
-          url: pageCfg.url,
-          state: result.state,
-          timestamp: nowIso,
-          reason: result.reason,
-        },
-        config.notifications
-      );
-      ps.lastAlertedAt = nowMs;
-      ps.lastAlertedEvent = "challenge";
-      alerted = true;
-    }
-    if (config.polling.pauseOnChallenge) {
-      ps.paused = true;
-      ps.pausedReason = result.reason;
-      ps.nextCheckAt = null;
+      ps.pausedRetryCount = wasPaused ? (ps.pausedRetryCount || 0) + 1 : 1;
     }
   } else if (
+    !wasPaused &&
     (result.state === PageState.TRANSIENT_ERROR ||
       result.state === PageState.RATE_LIMITED) &&
     ps.consecutiveErrors === config.polling.errorAlertThreshold
@@ -764,16 +789,28 @@ async function checkSinglePage(
     alerted = true;
   }
 
-  if (state.running && !ps.paused && pageCfg.enabled) {
-    const delaySec = computeNextDelaySeconds(
-      result.state,
-      ps.consecutiveErrors,
-      config.polling,
-      Math.random,
-      pageCfg.intervalSeconds
-    );
-    ps.nextCheckAt = Date.now() + delaySec * 1000;
-  } else if (!state.running || ps.paused) {
+  if (state.running && pageCfg.enabled) {
+    if (ps.paused) {
+      if (config.polling.autoRetryPaused) {
+        const retrySec = computePausedRetryDelaySeconds(
+          ps.pausedRetryCount,
+          config.polling
+        );
+        ps.nextCheckAt = Date.now() + retrySec * 1000;
+      } else {
+        ps.nextCheckAt = null;
+      }
+    } else {
+      const delaySec = computeNextDelaySeconds(
+        result.state,
+        ps.consecutiveErrors,
+        config.polling,
+        Math.random,
+        pageCfg.intervalSeconds
+      );
+      ps.nextCheckAt = Date.now() + delaySec * 1000;
+    }
+  } else {
     ps.nextCheckAt = null;
   }
 
@@ -812,7 +849,22 @@ async function scheduleNextAlarm(config, state) {
   for (const page of config.pages) {
     if (!page.enabled) continue;
     const ps = state.pageStates[page.id];
-    if (!ps || ps.paused) continue;
+    if (!ps) continue;
+    if (ps.paused) {
+      if (!config.polling.autoRetryPaused) {
+        ps.nextCheckAt = null;
+        continue;
+      }
+      if (!ps.nextCheckAt) {
+        const retrySec = computePausedRetryDelaySeconds(
+          ps.pausedRetryCount || 1,
+          config.polling
+        );
+        ps.nextCheckAt = Date.now() + retrySec * 1000;
+      }
+      activeTimes.push(ps.nextCheckAt);
+      continue;
+    }
     if (!ps.nextCheckAt) {
       const delaySec = computeNextDelaySeconds(
         ps.lastState || PageState.CAUGHT_UP,
@@ -883,13 +935,18 @@ async function performChecks({ manual = false, forceAll = false, targetPageId = 
       if (targetPageId && page.id !== targetPageId) continue;
       if (!targetPageId && !page.enabled) continue;
       const ps = state.pageStates[page.id];
-      if (!manual && ps?.paused) continue;
+      if (!manual && ps?.paused && !config.polling.autoRetryPaused) continue;
       const isDue =
-        manual || forceAll || !ps?.nextCheckAt || ps.nextCheckAt <= nowMs + 5000;
+        manual ||
+        forceAll ||
+        (ps?.paused
+          ? Boolean(ps.nextCheckAt && ps.nextCheckAt <= nowMs + 5000)
+          : !ps?.nextCheckAt || ps.nextCheckAt <= nowMs + 5000);
       if (!isDue) continue;
       if (manual && ps) {
         ps.paused = false;
         ps.pausedReason = null;
+        ps.pausedRetryCount = 0;
       }
       const outcome = await checkSinglePage(page, config, state, {
         manual,
@@ -1001,6 +1058,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           if (page.enabled && state.pageStates[page.id]) {
             state.pageStates[page.id].paused = false;
             state.pageStates[page.id].pausedReason = null;
+            state.pageStates[page.id].pausedRetryCount = 0;
           }
         }
         await scheduleNextAlarm(config, state);
@@ -1015,6 +1073,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         for (const ps of Object.values(state.pageStates)) {
           ps.paused = false;
           ps.pausedReason = null;
+          ps.pausedRetryCount = 0;
           ps.nextCheckAt = null;
         }
         await clearAllAlarms();
@@ -1125,6 +1184,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             ps.lastAlertedEvent = null;
             ps.paused = false;
             ps.pausedReason = null;
+            ps.pausedRetryCount = 0;
+          }
+          if (ps.paused && !merged.polling.autoRetryPaused) {
+            ps.nextCheckAt = null;
           }
           if (!page.enabled) {
             ps.nextCheckAt = null;

@@ -1,1 +1,4 @@
 chrome-extension.pem
+universal-page-monitor-config-*.json
+page-monitor-checks-*.csv
+page-monitor-export-*.json

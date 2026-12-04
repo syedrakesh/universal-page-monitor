@@ -279,9 +279,14 @@ function populateForm(cfg) {
   $("maxBackoffSeconds").value = cfg.polling.maxBackoffSeconds;
   $("alertCooldownSeconds").value = cfg.polling.alertCooldownSeconds;
   $("errorAlertThreshold").value = cfg.polling.errorAlertThreshold;
+  $("pausedRetryMinutes").value = cfg.polling.pausedRetryMinutes;
+  $("pausedRetryMaxMinutes").value = cfg.polling.pausedRetryMaxMinutes;
   $("allowAggressivePolling").checked = cfg.polling.allowAggressivePolling;
   $("pauseOnAuthRequired").checked = cfg.polling.pauseOnAuthRequired;
   $("pauseOnChallenge").checked = cfg.polling.pauseOnChallenge;
+  $("autoRetryPaused").checked = cfg.polling.autoRetryPaused;
+  $("pausedRetryBackoff").checked = cfg.polling.pausedRetryBackoff;
+  $("notifyOnRecovery").checked = cfg.polling.notifyOnRecovery;
   $("activeHoursEnabled").checked = cfg.polling.activeHours.enabled;
   $("activeHoursStart").value = cfg.polling.activeHours.start;
   $("activeHoursEnd").value = cfg.polling.activeHours.end;
@@ -318,9 +323,14 @@ function readForm() {
       maxBackoffSeconds: Number($("maxBackoffSeconds").value),
       alertCooldownSeconds: Number($("alertCooldownSeconds").value),
       errorAlertThreshold: Number($("errorAlertThreshold").value),
+      pausedRetryMinutes: Number($("pausedRetryMinutes").value),
+      pausedRetryMaxMinutes: Number($("pausedRetryMaxMinutes").value),
       allowAggressivePolling: $("allowAggressivePolling").checked,
       pauseOnAuthRequired: $("pauseOnAuthRequired").checked,
       pauseOnChallenge: $("pauseOnChallenge").checked,
+      autoRetryPaused: $("autoRetryPaused").checked,
+      pausedRetryBackoff: $("pausedRetryBackoff").checked,
+      notifyOnRecovery: $("notifyOnRecovery").checked,
       activeHours: {
         enabled: $("activeHoursEnabled").checked,
         start: $("activeHoursStart").value || "08:00",

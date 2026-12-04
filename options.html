@@ -60,6 +60,14 @@
           Consecutive error alert threshold
           <input id="errorAlertThreshold" type="number" min="1" step="1" />
         </label>
+        <label class="field">
+          Paused retry interval (minutes)
+          <input id="pausedRetryMinutes" type="number" min="1" step="1" />
+        </label>
+        <label class="field">
+          Paused retry max backoff (minutes)
+          <input id="pausedRetryMaxMinutes" type="number" min="1" step="5" />
+        </label>
       </div>
       <p class="muted" style="margin: 8px 0;">
         Note: Chrome MV3 background alarms enforce a minimum ~30s cadence when the service worker sleeps. Keep intervals >= 30–60s with jitter.
@@ -67,6 +75,9 @@
       <label class="check"><input id="allowAggressivePolling" type="checkbox" /> Allow interval below guardrail minimum</label>
       <label class="check"><input id="pauseOnAuthRequired" type="checkbox" /> Pause &amp; alert if login/terms screen appears</label>
       <label class="check"><input id="pauseOnChallenge" type="checkbox" /> Pause &amp; alert if human verification appears</label>
+      <label class="check"><input id="autoRetryPaused" type="checkbox" /> Silently auto-retry paused pages in background (no repeat alerts until recovered)</label>
+      <label class="check"><input id="pausedRetryBackoff" type="checkbox" /> Use exponential backoff for paused retries (up to max minutes)</label>
+      <label class="check"><input id="notifyOnRecovery" type="checkbox" /> Send one notification when a paused page recovers to normal</label>
       <label class="check"><input id="activeHoursEnabled" type="checkbox" /> Only poll during active local hours</label>
       <div class="field-grid">
         <label class="field">

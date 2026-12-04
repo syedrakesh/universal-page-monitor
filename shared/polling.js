@@ -74,3 +74,20 @@ export function shouldAlertAvailable(state, prevState, cooldownSeconds, nowMs = 
   }
   return nowMs - state.lastAlertedAt >= cooldownSeconds * 1000;
 }
+
+export function computePausedRetryDelaySeconds(
+  pausedRetryCount,
+  pollingCfg,
+  randFn = Math.random
+) {
+  const baseMin = Math.max(1, Number(pollingCfg.pausedRetryMinutes ?? 15));
+  const maxMin = Math.max(baseMin, Number(pollingCfg.pausedRetryMaxMinutes ?? 60));
+  let baseSec = baseMin * 60;
+  if (pollingCfg.pausedRetryBackoff) {
+    const exp = Math.max(0, Number(pausedRetryCount || 0) - 1);
+    baseSec = Math.min(maxMin * 60, baseSec * Math.pow(2, exp));
+  }
+  const jitter = Math.min(0.15, Math.max(0, Number(pollingCfg.jitterRatio ?? 0)));
+  const factor = jitter > 0 ? 1 + (randFn() * 2 - 1) * jitter : 1;
+  return Math.max(60, Math.round(baseSec * factor));
+}

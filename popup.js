@@ -78,7 +78,25 @@ function showBanner(msg, isErr = false) {
 function formatCountdown(nextCheckAt) {
   if (!nextCheckAt) return "-";
   const sec = Math.max(0, Math.round((nextCheckAt - Date.now()) / 1000));
-  return sec === 0 ? "due now" : `in ${sec}s`;
+  if (sec === 0) return "due now";
+  if (sec >= 120) return `in ${Math.round(sec / 60)}m`;
+  return `in ${sec}s`;
+}
+
+function formatPageMetaText(page, ps, config, running) {
+  const interval = page.intervalSeconds ?? config.polling.intervalSeconds;
+  const jitterPct = Math.round(config.polling.jitterRatio * 100);
+  if (page.enabled && running && ps?.paused) {
+    if (config.polling.autoRetryPaused) {
+      return `Paused • Retry: ${formatCountdown(ps.nextCheckAt)}`;
+    }
+    return `Every ${interval}s (±${jitterPct}%) • Auto-retry off`;
+  }
+  const nextStr =
+    page.enabled && running && !ps?.paused
+      ? ` • Next: ${formatCountdown(ps?.nextCheckAt)}`
+      : "";
+  return `Every ${interval}s (±${jitterPct}%)${nextStr}`;
 }
 
 function renderPages(config, state, busy) {
@@ -95,7 +113,6 @@ function renderPages(config, state, busy) {
   for (const page of pages) {
     const ps = state.pageStates?.[page.id] || {};
     const triggerMode = page.triggerMode || "when_absent";
-    const interval = page.intervalSeconds ?? config.polling.intervalSeconds;
 
     const card = document.createElement("div");
     card.className = "page-card";
@@ -141,13 +158,7 @@ function renderPages(config, state, busy) {
     metaDiv.className = "muted";
     metaDiv.style.marginTop = "4px";
     metaDiv.dataset.pageCountdown = page.id;
-    const nextStr =
-      page.enabled && state.running && !ps.paused
-        ? ` • Next: ${formatCountdown(ps.nextCheckAt)}`
-        : "";
-    metaDiv.textContent = `Every ${interval}s (±${Math.round(
-      config.polling.jitterRatio * 100
-    )}%)${nextStr}`;
+    metaDiv.textContent = formatPageMetaText(page, ps, config, state.running);
 
     const triggerSelect = document.createElement("select");
     triggerSelect.style.marginTop = "6px";
@@ -233,10 +244,13 @@ function render(config, state, busy) {
   latestState = state;
 
   const totalPages = config.pages?.length || 0;
-  const enabledPages = (config.pages || []).filter((p) => p.enabled).length;
-  const anyPaused = (config.pages || []).some(
-    (p) => p.enabled && state.pageStates?.[p.id]?.paused
-  );
+  const enabledList = (config.pages || []).filter((p) => p.enabled);
+  const enabledPages = enabledList.length;
+  const pausedCount = enabledList.filter(
+    (p) => state.pageStates?.[p.id]?.paused
+  ).length;
+  const anyPaused = pausedCount > 0;
+  const allPaused = enabledPages > 0 && pausedCount === enabledPages;
 
   els.summaryLine.textContent = `${enabledPages} of ${totalPages} page${
     totalPages === 1 ? "" : "s"
@@ -245,7 +259,11 @@ function render(config, state, busy) {
   }`;
 
   if (state.running) {
-    els.runPill.textContent = anyPaused ? "Partial" : "Running";
+    els.runPill.textContent = allPaused
+      ? "Retrying"
+      : anyPaused
+      ? "Partial"
+      : "Running";
     els.runPill.className = anyPaused ? "pill warn" : "pill running";
     els.toggleBtn.textContent = "Stop Monitor";
     els.toggleBtn.className = "danger";
@@ -406,11 +424,13 @@ setInterval(() => {
   for (const page of latestConfig.pages || []) {
     const ps = latestState.pageStates?.[page.id];
     const el = els.pagesList.querySelector(`[data-page-countdown="${page.id}"]`);
-    if (el && page.enabled && ps && !ps.paused) {
-      const interval = page.intervalSeconds ?? latestConfig.polling.intervalSeconds;
-      el.textContent = `Every ${interval}s (±${Math.round(
-        latestConfig.polling.jitterRatio * 100
-      )}%) • Next: ${formatCountdown(ps.nextCheckAt)}`;
+    if (el && page.enabled && ps) {
+      el.textContent = formatPageMetaText(
+        page,
+        ps,
+        latestConfig,
+        latestState.running
+      );
     }
   }
 }, 1000);

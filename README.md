@@ -15,7 +15,7 @@ A Chrome Manifest V3 extension that monitors one or more web pages inside your l
   - Exponential backoff on HTTP `429` rate limits and transient network/`5xx` errors (up to `maxBackoffSeconds`).
   - Optional local **active hours** window (`HH:MM`–`HH:MM`).
   - Waits for `document.readyState === "complete"`, active same-origin requests, loading indicators, and DOM text stability before classifying, plus an optional non-reloading confirmation re-check (`confirmOnChange`).
-  - Auto-pauses a page and alerts you if it encounters login/terms gates (`/sign-in`, `/login`, `/terms`, `401`/`403`) or anti-bot/human-verification screens.
+  - Auto-pauses a page and alerts once if it encounters login/terms gates (`/sign-in`, `/login`, `/terms`, `401`/`403`) or anti-bot/human-verification screens, then optionally auto-retries in the background (default every `15m`, with optional exponential backoff up to `pausedRetryMaxMinutes`) with **zero repeat alerts** until the page returns to normal (optional recovery notification via `notifyOnRecovery`).
 - **Multi-Channel Notifications**:
   - Chrome desktop notifications (clicking focuses that page's tab)
   - Background Web Audio chime via MV3 offscreen document (`offscreen.html`)

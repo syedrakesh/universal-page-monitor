@@ -24,6 +24,22 @@ const els = {
 
 let latestConfig = null;
 let latestState = null;
+let refreshInFlight = false;
+let refreshQueued = false;
+
+async function sendMessageWithTimeout(message, timeoutMs = 8000) {
+  let timer;
+  try {
+    return await Promise.race([
+      chrome.runtime.sendMessage(message).finally(() => clearTimeout(timer)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Request timed out")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function formatStateLabel(state, triggerMode = "when_absent") {
   const isReversed = triggerMode === "when_present";
@@ -286,9 +302,24 @@ function render(config, state, busy) {
 }
 
 async function refresh() {
-  const resp = await chrome.runtime.sendMessage({ type: "GET_STATUS" });
-  if (resp?.ok) {
-    render(resp.config, resp.state, Boolean(resp.checkInFlight));
+  if (refreshInFlight) {
+    refreshQueued = true;
+    return;
+  }
+  refreshInFlight = true;
+  try {
+    const resp = await sendMessageWithTimeout({ type: "GET_STATUS" }, 5000);
+    if (resp?.ok) {
+      render(resp.config, resp.state, Boolean(resp.checkInFlight));
+    }
+  } catch (err) {
+    showBanner(String(err?.message || err), true);
+  } finally {
+    refreshInFlight = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      void refresh();
+    }
   }
 }
 
@@ -299,15 +330,25 @@ async function runAction(type, payload = {}, successMsg = "") {
   }
   els.checkAllBtn.disabled = true;
   try {
-    const resp = await chrome.runtime.sendMessage({ type, ...payload });
+    const resp = await sendMessageWithTimeout(
+      { type, ...payload },
+      type === "CHECK_NOW" ? 60000 : 8000
+    );
     if (!resp?.ok) {
       showBanner(resp?.error || "Action failed", true);
-    } else if (successMsg) {
-      showBanner(successMsg, false);
+      await refresh();
+    } else {
+      if (resp.config && resp.state) {
+        render(resp.config, resp.state, Boolean(resp.checkInFlight));
+      } else {
+        await refresh();
+      }
+      if (successMsg) {
+        showBanner(successMsg, false);
+      }
     }
   } catch (err) {
-    showBanner(String(err), true);
-  } finally {
+    showBanner(String(err?.message || err), true);
     await refresh();
   }
 }
@@ -354,8 +395,10 @@ els.exportCsvBtn.addEventListener("click", () => exportReport("csv"));
 els.exportJsonBtn.addEventListener("click", () => exportReport("json"));
 els.exportMdBtn.addEventListener("click", () => exportReport("md"));
 
-chrome.storage.onChanged.addListener(() => {
-  refresh();
+chrome.storage.onChanged.addListener((_changes, areaName) => {
+  if (!areaName || areaName === "local") {
+    refresh();
+  }
 });
 
 setInterval(() => {

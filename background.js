@@ -19,9 +19,32 @@ const MAX_HISTORY = 500;
 
 let checkInFlight = false;
 let runGeneration = 0;
+const activeWaitAborters = new Set();
 const tabStatusMap = new Map();
 const tabErrorMap = new Map();
 const tabActiveRequests = new Map();
+
+function abortActiveRun() {
+  runGeneration += 1;
+  for (const abortFn of [...activeWaitAborters]) {
+    try {
+      abortFn();
+    } catch {
+      // ignore
+    }
+  }
+  activeWaitAborters.clear();
+}
+
+function withTimeout(promise, ms, timeoutMessage = "Timed out") {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+    }),
+  ]);
+}
 
 function trackTabRequestStart(details) {
   if (details.tabId < 0) return;
@@ -145,8 +168,20 @@ async function updateBadge(config, state) {
   }
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, isAborted = () => false) {
+  if (ms <= 0 || isAborted()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      activeWaitAborters.delete(done);
+      resolve();
+    };
+    activeWaitAborters.add(done);
+    const timer = setTimeout(done, ms);
+  });
 }
 
 async function playSoundViaOffscreen(notificationsCfg) {
@@ -262,7 +297,8 @@ async function findMonitoredTab(pageCfg, config, state) {
   return { tab: created, newlyCreated: true };
 }
 
-function triggerAndWaitForTabLoad(tabId, actionFn, timeoutMs) {
+function triggerAndWaitForTabLoad(tabId, actionFn, timeoutMs, isAborted = () => false) {
+  if (isAborted()) return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
     let sawLoading = false;
@@ -273,8 +309,12 @@ function triggerAndWaitForTabLoad(tabId, actionFn, timeoutMs) {
       chrome.tabs.onUpdated.removeListener(onUpdated);
       clearTimeout(hardTimer);
       clearTimeout(fallbackTimer);
+      activeWaitAborters.delete(abortWait);
       resolve(ok);
     };
+
+    const abortWait = () => finish(false);
+    activeWaitAborters.add(abortWait);
 
     const onUpdated = (updatedId, changeInfo) => {
       if (updatedId !== tabId) return;
@@ -305,20 +345,24 @@ function triggerAndWaitForTabLoad(tabId, actionFn, timeoutMs) {
 
 async function readTabDom(tabId) {
   const runScript = async () => {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: () => ({
-        finalUrl: window.location.href,
-        title: document.title || "",
-        readyState: document.readyState || "complete",
-        hasBusy: Boolean(
-          document.querySelector('[aria-busy="true"], [role="progressbar"]')
-        ),
-        bodyText: document.body
-          ? document.body.innerText || document.body.textContent || ""
-          : "",
+    const results = await withTimeout(
+      chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => ({
+          finalUrl: window.location.href,
+          title: document.title || "",
+          readyState: document.readyState || "complete",
+          hasBusy: Boolean(
+            document.querySelector('[aria-busy="true"], [role="progressbar"]')
+          ),
+          bodyText: document.body
+            ? document.body.innerText || document.body.textContent || ""
+            : "",
+        }),
       }),
-    });
+      10000,
+      "Timed out reading page content"
+    );
     return (
       results?.[0]?.result || {
         finalUrl: "",
@@ -338,7 +382,14 @@ async function readTabDom(tabId) {
   }
 }
 
-async function captureSettledSnapshot(tabId, pageCfg, httpStatus, started, fallbackUrl) {
+async function captureSettledSnapshot(
+  tabId,
+  pageCfg,
+  httpStatus,
+  started,
+  fallbackUrl,
+  isAborted = () => false
+) {
   const settleMs = Math.max(0, pageCfg.settleDelaySeconds * 1000);
   let dom = await readTabDom(tabId);
   let snapshot = {
@@ -356,7 +407,7 @@ async function captureSettledSnapshot(tabId, pageCfg, httpStatus, started, fallb
   const extraStart = Date.now();
   let prevNorm = normalizeText(dom.bodyText);
 
-  while (Date.now() - extraStart < maxExtraWaitMs) {
+  while (!isAborted() && Date.now() - extraStart < maxExtraWaitMs) {
     const state = classifySnapshot(snapshot, pageCfg).state;
     const activeXhr = getActiveOriginRequestCount(tabId, pageCfg.url);
     const busy =
@@ -375,7 +426,8 @@ async function captureSettledSnapshot(tabId, pageCfg, httpStatus, started, fallb
       break;
     }
 
-    await sleep(750);
+    await sleep(750, isAborted);
+    if (isAborted()) break;
     const nextDom = await readTabDom(tabId);
     const nextNorm = normalizeText(nextDom.bodyText);
     const changed = nextNorm !== prevNorm;
@@ -400,7 +452,7 @@ async function captureSettledSnapshot(tabId, pageCfg, httpStatus, started, fallb
   return snapshot;
 }
 
-async function fetchSnapshot(pageCfg, config, state) {
+async function fetchSnapshot(pageCfg, config, state, isAborted = () => false) {
   const started = Date.now();
   const ps = state.pageStates[pageCfg.id];
   const { tab, newlyCreated } = await findMonitoredTab(pageCfg, config, state);
@@ -422,7 +474,12 @@ async function fetchSnapshot(pageCfg, config, state) {
   try {
     if (newlyCreated) {
       if (tab.status !== "complete") {
-        await triggerAndWaitForTabLoad(tab.id, () => Promise.resolve(), timeoutMs);
+        await triggerAndWaitForTabLoad(
+          tab.id,
+          () => Promise.resolve(),
+          timeoutMs,
+          isAborted
+        );
       }
     } else {
       tabStatusMap.delete(tab.id);
@@ -434,13 +491,37 @@ async function fetchSnapshot(pageCfg, config, state) {
           tab.url && urlsMatchTarget(pageCfg.url, tab.url)
             ? chrome.tabs.reload(tab.id)
             : chrome.tabs.update(tab.id, { url: pageCfg.url }),
-        timeoutMs
+        timeoutMs,
+        isAborted
       );
+    }
+
+    if (isAborted()) {
+      return {
+        requestedUrl: pageCfg.url,
+        finalUrl: tab.url || pageCfg.url,
+        httpStatus: null,
+        title: "",
+        bodyText: "",
+        error: "Stopped",
+        elapsedMs: Date.now() - started,
+      };
     }
 
     const settleMs = Math.max(0, pageCfg.settleDelaySeconds * 1000);
     if (settleMs > 0) {
-      await sleep(settleMs);
+      await sleep(settleMs, isAborted);
+    }
+    if (isAborted()) {
+      return {
+        requestedUrl: pageCfg.url,
+        finalUrl: tab.url || pageCfg.url,
+        httpStatus: null,
+        title: "",
+        bodyText: "",
+        error: "Stopped",
+        elapsedMs: Date.now() - started,
+      };
     }
 
     const netError = tabErrorMap.get(tab.id) || null;
@@ -463,7 +544,8 @@ async function fetchSnapshot(pageCfg, config, state) {
       pageCfg,
       httpStatus,
       started,
-      tab.url
+      tab.url,
+      isAborted
     );
   } catch (err) {
     return {
@@ -491,7 +573,7 @@ async function checkSinglePage(
   const ps = state.pageStates[pageCfg.id];
   const prevState = ps.lastState;
 
-  let snapshot = await fetchSnapshot(pageCfg, config, state);
+  let snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
   if (isAborted()) return null;
   let result = classifySnapshot(snapshot, pageCfg);
 
@@ -501,7 +583,7 @@ async function checkSinglePage(
     pageCfg.confirmOnChange &&
     pageCfg.confirmDelaySeconds > 0
   ) {
-    await sleep(pageCfg.confirmDelaySeconds * 1000);
+    await sleep(pageCfg.confirmDelaySeconds * 1000, isAborted);
     if (isAborted()) return null;
     if (ps.monitoredTabId !== null && ps.monitoredTabId !== undefined) {
       try {
@@ -510,13 +592,14 @@ async function checkSinglePage(
           pageCfg,
           snapshot.httpStatus,
           Date.now() - snapshot.elapsedMs,
-          snapshot.finalUrl
+          snapshot.finalUrl,
+          isAborted
         );
       } catch {
-        snapshot = await fetchSnapshot(pageCfg, config, state);
+        snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
       }
     } else {
-      snapshot = await fetchSnapshot(pageCfg, config, state);
+      snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
     }
     if (isAborted()) return null;
     result = classifySnapshot(snapshot, pageCfg);
@@ -906,7 +989,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         };
       }
       case "START_MONITOR": {
-        runGeneration += 1;
+        abortActiveRun();
         const { config, state } = await loadStorage();
         const err = validateConfig(config);
         if (err) return { ok: false, error: err };
@@ -923,10 +1006,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         await scheduleNextAlarm(config, state);
         await saveState(config, state);
         void performChecks({ manual: true, forceAll: true });
-        return { ok: true, started: true };
+        return { ok: true, started: true, config, state, checkInFlight };
       }
       case "STOP_MONITOR": {
-        runGeneration += 1;
+        abortActiveRun();
         const { config, state } = await loadStorage();
         state.running = false;
         for (const ps of Object.values(state.pageStates)) {
@@ -936,7 +1019,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         await clearAllAlarms();
         await saveState(config, state);
-        return { ok: true, state };
+        return { ok: true, config, state, checkInFlight: false };
       }
       case "CHECK_NOW": {
         const outcome = await performChecks({
@@ -944,8 +1027,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           forceAll: true,
           targetPageId: message.pageId || null,
         });
-        const { state } = await loadStorage();
-        return { ok: true, outcome, state };
+        const { config, state } = await loadStorage();
+        return { ok: true, outcome, config, state, checkInFlight };
       }
       case "OPEN_TAB": {
         const { config, state } = await loadStorage();
@@ -1052,7 +1135,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return { ok: true, config: merged, state: nextState };
       }
       case "RESET_CONFIG": {
-        runGeneration += 1;
+        abortActiveRun();
         const defaults = structuredClone(DEFAULT_CONFIG);
         const nextState = migrateState({}, defaults);
         await clearAllAlarms();

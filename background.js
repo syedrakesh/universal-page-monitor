@@ -693,8 +693,8 @@ async function checkSinglePage(
           message: isReversed
             ? `Matched "${matched}" on the page.`
             : phrases.length > 1
-            ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
-            : `"${phrases[0] || "Watched text"}" is no longer shown.`,
+              ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
+              : `"${phrases[0] || "Watched text"}" is no longer shown.`,
           url: pageCfg.url,
           state: result.state,
           timestamp: nowIso,
@@ -1027,6 +1027,16 @@ chrome.runtime.onStartup.addListener(async () => {
   }
 });
 
+function applyPageEnabledState(state, page, enabled, nowMs = Date.now()) {
+  page.enabled = Boolean(enabled);
+  const ps = state.pageStates[page.id];
+  if (!ps) return;
+  ps.paused = false;
+  ps.pausedReason = null;
+  ps.pausedRetryCount = 0;
+  ps.nextCheckAt = page.enabled && state.running ? nowMs + 1500 : null;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     switch (message?.type) {
@@ -1113,12 +1123,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         const { config, state } = await loadStorage();
         const page = config.pages.find((p) => p.id === message.pageId);
         if (!page) return { ok: false, error: "Page not found" };
-        page.enabled = Boolean(message.enabled);
-        const ps = state.pageStates[page.id];
-        if (ps) {
-          ps.paused = false;
-          ps.pausedReason = null;
-          ps.nextCheckAt = page.enabled && state.running ? Date.now() + 1500 : null;
+        applyPageEnabledState(state, page, Boolean(message.enabled));
+        await chrome.storage.local.set({ config });
+        await scheduleNextAlarm(config, state);
+        await saveState(config, state);
+        return { ok: true, config, state };
+      }
+      case "TOGGLE_ALL_PAGES": {
+        const { config, state } = await loadStorage();
+        const enabled = Boolean(message.enabled);
+        const nowMs = Date.now();
+        for (const page of config.pages) {
+          applyPageEnabledState(state, page, enabled, nowMs);
         }
         await chrome.storage.local.set({ config });
         await scheduleNextAlarm(config, state);
@@ -1189,7 +1205,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           if (ps.paused && !merged.polling.autoRetryPaused) {
             ps.nextCheckAt = null;
           }
-          if (!page.enabled) {
+          if (!old.enabled && page.enabled) {
+            applyPageEnabledState(nextState, page, true);
+          } else if (!page.enabled) {
             ps.nextCheckAt = null;
           }
         }

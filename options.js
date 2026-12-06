@@ -52,6 +52,37 @@ function makeCheck(labelText, checked) {
   return { label, input };
 }
 
+function applyCardEnabledVisuals(card, statusPill, switchTextEl, enabled) {
+  const on = Boolean(enabled);
+  card.classList.toggle("disabled", !on);
+  if (statusPill) {
+    statusPill.className = on ? "pill running" : "pill";
+    statusPill.textContent = on ? "Enabled" : "Disabled";
+  }
+  if (switchTextEl) {
+    switchTextEl.textContent = on ? "Enabled" : "Disabled";
+  }
+}
+
+function updatePagesSummary() {
+  const total = currentPages.length;
+  const enabledCount = currentPages.filter((p) => Boolean(p.enabled)).length;
+  const summaryEl = $("pagesSummary");
+  if (summaryEl) {
+    summaryEl.textContent = `${enabledCount} of ${total} page${
+      total === 1 ? "" : "s"
+    } enabled`;
+  }
+  const enableAllBtn = $("enableAllPagesBtn");
+  const disableAllBtn = $("disableAllPagesBtn");
+  if (enableAllBtn) enableAllBtn.disabled = total === 0 || enabledCount === total;
+  if (disableAllBtn) disableAllBtn.disabled = total === 0 || enabledCount === 0;
+}
+
+function isSavedPage(pageId) {
+  return (loadedConfig?.pages || []).some((p) => p.id === pageId);
+}
+
 function renderPagesList() {
   const container = $("pagesContainer");
   container.innerHTML = "";
@@ -65,17 +96,85 @@ function renderPagesList() {
     header.className = "header-row";
     header.style.marginBottom = "8px";
 
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "page-card-title-row";
+
     const title = document.createElement("strong");
     title.textContent = `Page ${index + 1}: ${page.name || page.id}`;
+
+    const statusPill = document.createElement("span");
+    statusPill.dataset.role = "enabled-pill";
+    titleWrap.append(title, statusPill);
 
     const controls = document.createElement("div");
     controls.className = "btn-row";
 
-    const enabledWrap = makeCheck("Enabled", page.enabled);
-    enabledWrap.label.style.margin = "0";
-    enabledWrap.input.dataset.field = "enabled";
-    enabledWrap.input.addEventListener("change", () => {
-      page.enabled = enabledWrap.input.checked;
+    const enabledWrap = document.createElement("label");
+    enabledWrap.className = "toggle-switch";
+    enabledWrap.title = "Enable or disable monitoring for this page";
+
+    const enabledInput = document.createElement("input");
+    enabledInput.type = "checkbox";
+    enabledInput.checked = Boolean(page.enabled);
+    enabledInput.dataset.field = "enabled";
+
+    const enabledSlider = document.createElement("span");
+    enabledSlider.className = "toggle-slider";
+
+    const enabledText = document.createElement("span");
+    enabledText.dataset.role = "enabled-text";
+    enabledWrap.append(enabledInput, enabledSlider, enabledText);
+
+    applyCardEnabledVisuals(card, statusPill, enabledText, page.enabled);
+
+    enabledInput.addEventListener("change", async () => {
+      const nextEnabled = enabledInput.checked;
+      const prevEnabled = !nextEnabled;
+      const displayName =
+        card.querySelector('[data-field="name"]')?.value.trim() || page.name || page.id;
+      const revert = () => {
+        page.enabled = prevEnabled;
+        enabledInput.checked = prevEnabled;
+        applyCardEnabledVisuals(card, statusPill, enabledText, prevEnabled);
+        updatePagesSummary();
+      };
+
+      page.enabled = nextEnabled;
+      applyCardEnabledVisuals(card, statusPill, enabledText, nextEnabled);
+      updatePagesSummary();
+
+      if (!isSavedPage(page.id)) {
+        showBanner(
+          `[${displayName}] ${
+            nextEnabled ? "enabled" : "disabled"
+          } (click Save Settings to apply).`
+        );
+        return;
+      }
+
+      enabledInput.disabled = true;
+      try {
+        const resp = await chrome.runtime.sendMessage({
+          type: "TOGGLE_PAGE",
+          pageId: page.id,
+          enabled: nextEnabled,
+        });
+        if (!resp?.ok) {
+          revert();
+          showBanner(resp?.error || "Could not update page state.", true);
+          return;
+        }
+        if (resp.config) loadedConfig = resp.config;
+        if (resp.state) loadedState = resp.state;
+        showBanner(
+          `[${displayName}] ${nextEnabled ? "enabled" : "disabled"}.`
+        );
+      } catch (err) {
+        revert();
+        showBanner(String(err?.message || err), true);
+      } finally {
+        enabledInput.disabled = false;
+      }
     });
 
     const dupBtn = document.createElement("button");
@@ -108,8 +207,8 @@ function renderPagesList() {
       renderPagesList();
     });
 
-    controls.append(enabledWrap.label, dupBtn, removeBtn);
-    header.append(title, controls);
+    controls.append(enabledWrap, dupBtn, removeBtn);
+    header.append(titleWrap, controls);
 
     const grid = document.createElement("div");
     grid.className = "field-grid";
@@ -228,6 +327,8 @@ function renderPagesList() {
     card.append(header, grid, flags);
     container.appendChild(card);
   });
+
+  updatePagesSummary();
 }
 
 function syncPagesFromDom() {
@@ -422,6 +523,66 @@ async function load() {
   await refreshGrantedOrigins(cfg);
 }
 
+async function setAllPagesEnabled(enabled) {
+  syncPagesFromDom();
+  const target = Boolean(enabled);
+  const prevStates = new Map(currentPages.map((p) => [p.id, Boolean(p.enabled)]));
+  const hasSavedPages = currentPages.some((p) => isSavedPage(p.id));
+  const hasUnsavedPages = currentPages.some((p) => !isSavedPage(p.id));
+
+  const revertAll = () => {
+    currentPages.forEach((p) => {
+      if (prevStates.has(p.id)) p.enabled = prevStates.get(p.id);
+    });
+    renderPagesList();
+  };
+
+  currentPages.forEach((p) => {
+    p.enabled = target;
+  });
+  renderPagesList();
+
+  if (!hasSavedPages) {
+    showBanner(
+      `All pages ${target ? "enabled" : "disabled"} (click Save Settings to apply).`
+    );
+    return;
+  }
+
+  const enableAllBtn = $("enableAllPagesBtn");
+  const disableAllBtn = $("disableAllPagesBtn");
+  if (enableAllBtn) enableAllBtn.disabled = true;
+  if (disableAllBtn) disableAllBtn.disabled = true;
+  try {
+    const resp = await chrome.runtime.sendMessage({
+      type: "TOGGLE_ALL_PAGES",
+      enabled: target,
+    });
+    if (!resp?.ok) {
+      revertAll();
+      showBanner(resp?.error || "Could not update all pages.", true);
+      return;
+    }
+    if (resp.config) loadedConfig = resp.config;
+    if (resp.state) loadedState = resp.state;
+    showBanner(
+      hasUnsavedPages
+        ? `All saved pages ${
+            target ? "enabled" : "disabled"
+          } (click Save Settings to save newly added pages).`
+        : `All pages ${target ? "enabled" : "disabled"}.`
+    );
+  } catch (err) {
+    revertAll();
+    showBanner(String(err?.message || err), true);
+  } finally {
+    updatePagesSummary();
+  }
+}
+
+$("enableAllPagesBtn")?.addEventListener("click", () => setAllPagesEnabled(true));
+$("disableAllPagesBtn")?.addEventListener("click", () => setAllPagesEnabled(false));
+
 $("addPageBtn").addEventListener("click", () => {
   syncPagesFromDom();
   const id = nextPageId();
@@ -597,5 +758,31 @@ $("importConfigFile").addEventListener("change", async (event) => {
     showBanner(`Import failed: ${err?.message || err}`, true);
   }
 });
+
+if (chrome.storage?.onChanged?.addListener) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if ((areaName && areaName !== "local") || !changes.config?.newValue) return;
+    const nextCfg = changes.config.newValue;
+    loadedConfig = nextCfg;
+    const nextById = new Map((nextCfg.pages || []).map((p) => [p.id, p]));
+    const cards = [...($("pagesContainer")?.querySelectorAll(".page-card") || [])];
+    let changedAny = false;
+    for (const page of currentPages) {
+      const updated = nextById.get(page.id);
+      if (!updated || page.enabled === Boolean(updated.enabled)) continue;
+      page.enabled = Boolean(updated.enabled);
+      const card = cards.find((c) => c.dataset.pageId === page.id);
+      if (card) {
+        const cb = card.querySelector('[data-field="enabled"]');
+        if (cb) cb.checked = page.enabled;
+        const pill = card.querySelector('[data-role="enabled-pill"]');
+        const switchText = card.querySelector('[data-role="enabled-text"]');
+        applyCardEnabledVisuals(card, pill, switchText, page.enabled);
+      }
+      changedAny = true;
+    }
+    if (changedAny) updatePagesSummary();
+  });
+}
 
 load();

@@ -20,8 +20,15 @@
 
     <div class="card">
       <div class="header-row" style="margin-bottom: 10px;">
-        <h2 style="margin: 0;">Monitored Pages</h2>
-        <button id="addPageBtn" class="primary">+ Add Page</button>
+        <div>
+          <h2 style="margin: 0;">Monitored Pages</h2>
+          <div id="pagesSummary" class="muted" style="margin-top: 2px;">0 of 0 pages enabled</div>
+        </div>
+        <div class="btn-row">
+          <button id="enableAllPagesBtn" type="button" class="mini-btn">Enable All</button>
+          <button id="disableAllPagesBtn" type="button" class="mini-btn">Disable All</button>
+          <button id="addPageBtn" type="button" class="primary">+ Add Page</button>
+        </div>
       </div>
       <p class="muted" style="margin: 0 0 10px;">
         Configure as many pages as you want. Each page keeps its own URL, watched phrases, trigger rule, polling interval, and tab state.

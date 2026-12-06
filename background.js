@@ -693,8 +693,8 @@ async function checkSinglePage(
           message: isReversed
             ? `Matched "${matched}" on the page.`
             : phrases.length > 1
-              ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
-              : `"${phrases[0] || "Watched text"}" is no longer shown.`,
+            ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
+            : `"${phrases[0] || "Watched text"}" is no longer shown.`,
           url: pageCfg.url,
           state: result.state,
           timestamp: nowIso,

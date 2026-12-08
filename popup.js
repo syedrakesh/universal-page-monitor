@@ -305,6 +305,8 @@ function render(config, state, busy) {
       ? " • ALERTED"
       : item.cooldownRemainingSec > 0
       ? ` • cooldown ${item.cooldownRemainingSec}s`
+      : item.alertSuppressedReason === "same_cause"
+      ? " • muted (same cause)"
       : "";
     const errDetail =
       item.state === "transient_error" && item.reason

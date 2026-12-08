@@ -60,7 +60,15 @@
           <input id="maxBackoffSeconds" type="number" min="30" step="30" />
         </label>
         <label class="field">
-          Alert cooldown (seconds; 0 = alert every match)
+          Repeat alert rule
+          <select id="alertRepeatMode">
+            <option value="once">Alert once per change / cause (recommended)</option>
+            <option value="cooldown">Repeat after cooldown interval</option>
+            <option value="every_check">Alert on every matching check</option>
+          </select>
+        </label>
+        <label class="field">
+          Repeat cooldown (seconds, for cooldown mode)
           <input id="alertCooldownSeconds" type="number" min="0" step="30" />
         </label>
         <label class="field">

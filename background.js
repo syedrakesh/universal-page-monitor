@@ -8,11 +8,12 @@ import {
 } from "./shared/defaults.js";
 import { buildWebhookRequests } from "./shared/notifier_payloads.js";
 import {
+  buildAlertCauseKey,
   computeNextDelaySeconds,
   computePausedRetryDelaySeconds,
+  evaluateAlertPolicy,
   isWithinActiveHours,
   secondsUntilActiveWindow,
-  shouldAlertAvailable,
 } from "./shared/polling.js";
 
 const POLL_ALARM = "page_monitor_poll_alarm";
@@ -561,6 +562,33 @@ async function fetchSnapshot(pageCfg, config, state, isAborted = () => false) {
   }
 }
 
+async function dispatchIfAllowed(ps, config, payload, causeDetails, nowMs) {
+  const causeKey = buildAlertCauseKey(payload.eventType, causeDetails);
+  const policy = evaluateAlertPolicy(
+    ps,
+    causeKey,
+    config.polling,
+    nowMs,
+    payload.eventType
+  );
+  if (!policy.shouldAlert) {
+    return {
+      alerted: false,
+      cooldownRemainingSec: policy.cooldownRemainingSec,
+      alertSuppressedReason: policy.suppressedReason,
+    };
+  }
+  await dispatchAlerts(payload, config.notifications);
+  ps.lastAlertedAt = nowMs;
+  ps.lastAlertedEvent = payload.eventType;
+  ps.lastAlertedKey = causeKey;
+  return {
+    alerted: true,
+    cooldownRemainingSec: 0,
+    alertSuppressedReason: null,
+  };
+}
+
 async function checkSinglePage(
   pageCfg,
   config,
@@ -624,6 +652,7 @@ async function checkSinglePage(
   const phrases = pageCfg.watchedPhrases || [];
   let alerted = false;
   let cooldownRemainingSec = 0;
+  let alertSuppressedReason = null;
 
   if (
     result.state === PageState.TRANSIENT_ERROR ||
@@ -647,9 +676,6 @@ async function checkSinglePage(
     ps.paused = false;
     ps.pausedReason = null;
     ps.pausedRetryCount = 0;
-    if (wasPaused || ps.lastAlertedEvent === "available") {
-      ps.lastAlertedEvent = null;
-    }
     if (wasPaused && config.polling.notifyOnRecovery) {
       await dispatchAlerts(
         {
@@ -665,51 +691,51 @@ async function checkSinglePage(
         },
         config.notifications
       );
+      ps.lastAlertedAt = nowMs;
+      ps.lastAlertedEvent = "recovered";
+      ps.lastAlertedKey = buildAlertCauseKey("recovered");
       alerted = true;
+    } else {
+      ps.lastAlertedEvent = null;
+      ps.lastAlertedKey = null;
     }
   } else if (result.state === PageState.TASKS_AVAILABLE) {
     ps.consecutiveErrors = 0;
     ps.paused = false;
     ps.pausedReason = null;
     ps.pausedRetryCount = 0;
-    if (
-      shouldAlertAvailable(
-        ps,
-        prevState,
-        config.polling.alertCooldownSeconds,
-        nowMs
-      )
-    ) {
-      const isReversed = pageCfg.triggerMode === "when_present";
-      const matched = result.matchedPhrase || phrases[0] || "";
-      await dispatchAlerts(
-        {
-          eventType: "available",
-          pageId: pageCfg.id,
-          pageName: label,
-          title: isReversed
-            ? `[${label}] Watched Phrase Found!`
-            : `[${label}] Watched Phrase Disappeared!`,
-          message: isReversed
-            ? `Matched "${matched}" on the page.`
-            : phrases.length > 1
-            ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
-            : `"${phrases[0] || "Watched text"}" is no longer shown.`,
-          url: pageCfg.url,
-          state: result.state,
-          timestamp: nowIso,
-          reason: result.reason,
-        },
-        config.notifications
-      );
-      ps.lastAlertedAt = nowMs;
-      ps.lastAlertedEvent = "available";
-      alerted = true;
-    } else if (ps.lastAlertedAt) {
-      const elapsedMs = nowMs - ps.lastAlertedAt;
-      const cooldownMs = config.polling.alertCooldownSeconds * 1000;
-      cooldownRemainingSec = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
-    }
+    const isReversed = pageCfg.triggerMode === "when_present";
+    const matched = result.matchedPhrase || phrases[0] || "";
+    const outcome = await dispatchIfAllowed(
+      ps,
+      config,
+      {
+        eventType: "available",
+        pageId: pageCfg.id,
+        pageName: label,
+        title: isReversed
+          ? `[${label}] Watched Phrase Found!`
+          : `[${label}] Watched Phrase Disappeared!`,
+        message: isReversed
+          ? `Matched "${matched}" on the page.`
+          : phrases.length > 1
+          ? `None of (${phrases.map((p) => `"${p}"`).join(", ")}) are shown.`
+          : `"${phrases[0] || "Watched text"}" is no longer shown.`,
+        url: pageCfg.url,
+        state: result.state,
+        timestamp: nowIso,
+        reason: result.reason,
+      },
+      {
+        triggerMode: pageCfg.triggerMode,
+        matchedPhrase: matched,
+        reason: result.reason,
+      },
+      nowMs
+    );
+    alerted = outcome.alerted;
+    cooldownRemainingSec = outcome.cooldownRemainingSec;
+    alertSuppressedReason = outcome.alertSuppressedReason;
     if (pageCfg.focusTabOnAvailable && ps.monitoredTabId) {
       try {
         const tab = await chrome.tabs.update(ps.monitoredTabId, { active: true });
@@ -740,8 +766,10 @@ async function checkSinglePage(
   const gate = gateSpecs[result.state];
   if (gate) {
     ps.consecutiveErrors = 0;
-    if (!wasPaused && (ps.lastAlertedEvent !== gate.eventType || manual)) {
-      await dispatchAlerts(
+    if (!wasPaused) {
+      const outcome = await dispatchIfAllowed(
+        ps,
+        config,
         {
           eventType: gate.eventType,
           pageId: pageCfg.id,
@@ -753,11 +781,12 @@ async function checkSinglePage(
           timestamp: nowIso,
           reason: result.reason,
         },
-        config.notifications
+        { reason: result.reason },
+        nowMs
       );
-      ps.lastAlertedAt = nowMs;
-      ps.lastAlertedEvent = gate.eventType;
-      alerted = true;
+      alerted = outcome.alerted;
+      cooldownRemainingSec = outcome.cooldownRemainingSec;
+      alertSuppressedReason = outcome.alertSuppressedReason;
     }
     if (config.polling[gate.pauseFlag]) {
       ps.paused = true;
@@ -768,9 +797,11 @@ async function checkSinglePage(
     !wasPaused &&
     (result.state === PageState.TRANSIENT_ERROR ||
       result.state === PageState.RATE_LIMITED) &&
-    ps.consecutiveErrors === config.polling.errorAlertThreshold
+    ps.consecutiveErrors >= config.polling.errorAlertThreshold
   ) {
-    await dispatchAlerts(
+    const outcome = await dispatchIfAllowed(
+      ps,
+      config,
       {
         eventType: "error",
         pageId: pageCfg.id,
@@ -782,11 +813,12 @@ async function checkSinglePage(
         timestamp: nowIso,
         reason: result.reason,
       },
-      config.notifications
+      { reason: result.reason },
+      nowMs
     );
-    ps.lastAlertedAt = nowMs;
-    ps.lastAlertedEvent = "error";
-    alerted = true;
+    alerted = outcome.alerted;
+    cooldownRemainingSec = outcome.cooldownRemainingSec;
+    alertSuppressedReason = outcome.alertSuppressedReason;
   }
 
   if (state.running && pageCfg.enabled) {
@@ -824,6 +856,7 @@ async function checkSinglePage(
     elapsedMs: snapshot.elapsedMs,
     alerted,
     cooldownRemainingSec,
+    alertSuppressedReason,
     reason: result.reason,
   });
   if (state.history.length > MAX_HISTORY) {
@@ -1154,6 +1187,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           ps.lastState = null;
           ps.lastReason = null;
           ps.lastAlertedEvent = null;
+          ps.lastAlertedKey = null;
         }
         await saveState(config, state);
         return { ok: true, config, state };
@@ -1198,6 +1232,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             ps.lastState = null;
             ps.lastReason = null;
             ps.lastAlertedEvent = null;
+            ps.lastAlertedKey = null;
             ps.paused = false;
             ps.pausedReason = null;
             ps.pausedRetryCount = 0;

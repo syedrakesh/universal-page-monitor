@@ -378,7 +378,9 @@ function populateForm(cfg) {
   $("jitterRatio").value = cfg.polling.jitterRatio;
   $("backoffMultiplier").value = cfg.polling.backoffMultiplier;
   $("maxBackoffSeconds").value = cfg.polling.maxBackoffSeconds;
+  $("alertRepeatMode").value = cfg.polling.alertRepeatMode || "once";
   $("alertCooldownSeconds").value = cfg.polling.alertCooldownSeconds;
+  syncRepeatCooldownState();
   $("errorAlertThreshold").value = cfg.polling.errorAlertThreshold;
   $("pausedRetryMinutes").value = cfg.polling.pausedRetryMinutes;
   $("pausedRetryMaxMinutes").value = cfg.polling.pausedRetryMaxMinutes;
@@ -422,6 +424,7 @@ function readForm() {
       jitterRatio: Number($("jitterRatio").value),
       backoffMultiplier: Number($("backoffMultiplier").value),
       maxBackoffSeconds: Number($("maxBackoffSeconds").value),
+      alertRepeatMode: $("alertRepeatMode").value || "once",
       alertCooldownSeconds: Number($("alertCooldownSeconds").value),
       errorAlertThreshold: Number($("errorAlertThreshold").value),
       pausedRetryMinutes: Number($("pausedRetryMinutes").value),
@@ -784,5 +787,13 @@ if (chrome.storage?.onChanged?.addListener) {
     if (changedAny) updatePagesSummary();
   });
 }
+
+function syncRepeatCooldownState() {
+  const mode = $("alertRepeatMode")?.value || "once";
+  const input = $("alertCooldownSeconds");
+  if (input) input.disabled = mode !== "cooldown";
+}
+
+$("alertRepeatMode")?.addEventListener("change", syncRepeatCooldownState);
 
 load();

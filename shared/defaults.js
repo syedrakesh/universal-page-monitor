@@ -62,7 +62,8 @@ export const DEFAULT_CONFIG = {
     pausedRetryMaxMinutes: 60,
     pausedRetryBackoff: false,
     notifyOnRecovery: false,
-    alertCooldownSeconds: 0,
+    alertRepeatMode: "once", // "once" | "cooldown" | "every_check"
+    alertCooldownSeconds: 1800,
     errorAlertThreshold: 3,
   },
   notifications: {
@@ -96,6 +97,7 @@ export const DEFAULT_PAGE_STATE = {
   nextCheckAt: null,
   lastAlertedAt: null,
   lastAlertedEvent: null,
+  lastAlertedKey: null,
   consecutiveErrors: 0,
   monitoredTabId: null,
 };
@@ -164,6 +166,13 @@ export function mergeConfig(partial) {
 
   if (partial.polling) {
     Object.assign(base.polling, partial.polling);
+    if (
+      partial.polling.alertRepeatMode === undefined &&
+      Number(partial.polling.alertCooldownSeconds) > 0
+    ) {
+      // Preserve cooldown behavior for older imported configs with explicit positive cooldowns.
+      base.polling.alertRepeatMode = "cooldown";
+    }
     if (partial.polling.activeHours) {
       base.polling.activeHours = {
         ...base.polling.activeHours,
@@ -221,6 +230,7 @@ export function migrateState(rawState, config) {
       nextCheckAt: rawState.nextCheckAt ?? null,
       lastAlertedAt: rawState.lastAlertedAt ?? null,
       lastAlertedEvent: rawState.lastAlertedEvent ?? null,
+      lastAlertedKey: rawState.lastAlertedKey ?? null,
       consecutiveErrors: rawState.consecutiveErrors ?? 0,
       monitoredTabId: rawState.monitoredTabId ?? null,
     };
@@ -285,8 +295,17 @@ export function validateConfig(cfg) {
   if (cfg.polling.maxBackoffSeconds < cfg.polling.intervalSeconds) {
     return "Max backoff must be >= default check interval.";
   }
+  if (!["once", "cooldown", "every_check"].includes(cfg.polling.alertRepeatMode)) {
+    return "Alert repeat mode must be 'once', 'cooldown', or 'every_check'.";
+  }
   if (!(cfg.polling.alertCooldownSeconds >= 0)) {
     return "Alert cooldown must be >= 0 seconds.";
+  }
+  if (
+    cfg.polling.alertRepeatMode === "cooldown" &&
+    !(cfg.polling.alertCooldownSeconds > 0)
+  ) {
+    return "Repeat cooldown must be > 0 seconds when repeat-after-cooldown mode is selected.";
   }
   if (!(cfg.polling.pausedRetryMinutes >= 1)) {
     return "Paused retry interval must be >= 1 minute.";

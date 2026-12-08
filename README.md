@@ -20,7 +20,7 @@ A Chrome Manifest V3 extension that monitors one or more web pages inside your l
   - Chrome desktop notifications (clicking focuses that page's tab)
   - Background Web Audio chime via MV3 offscreen document (`offscreen.html`)
   - Discord, Slack, Telegram, and generic JSON webhooks
-  - Configurable `alertCooldownSeconds` (`0` alerts on every matching check)
+  - Cause-based notification deduplication (`alertRepeatMode: "once"` default) fires once per state/reason change—staying silent across repeated matches or persistent errors until the page returns to normal or a new cause occurs—with optional timed repeat reminders (`"cooldown"`) or `"every_check"` mode.
 - **Check History & Report Exports**:
   - Stores up to 500 recent check records in `chrome.storage.local`.
   - Export **Markdown (`.md`)**, **CSV (`.csv`)**, or **JSON (`.json`)** reports from either the popup or Settings page (webhook URLs and bot tokens are excluded from JSON exports).

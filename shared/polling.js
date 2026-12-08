@@ -65,6 +65,77 @@ export function secondsUntilActiveWindow(activeHours, now = new Date()) {
   return Math.max(0, Math.round((target.getTime() - now.getTime()) / 1000));
 }
 
+export function buildAlertCauseKey(eventType, details = {}) {
+  if (eventType === "available") {
+    const mode = details.triggerMode === "when_present" ? "when_present" : "when_absent";
+    if (mode === "when_present") {
+      const phrase = String(details.matchedPhrase || "")
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ");
+      return `available:when_present:${phrase}`;
+    }
+    return "available:when_absent";
+  }
+  if (eventType === "auth_expired" || eventType === "challenge") {
+    const normalizedReason = String(details.reason || eventType)
+      .replace(/https?:\/\/[^\s'"]+/gi, (rawUrl) => {
+        try {
+          const parsed = new URL(rawUrl);
+          return `${parsed.origin}${parsed.pathname}`;
+        } catch {
+          return rawUrl;
+        }
+      })
+      .trim()
+      .toLowerCase();
+    return `${eventType}:${normalizedReason}`;
+  }
+  if (eventType === "error") {
+    const normalizedReason = String(details.reason || "error")
+      .trim()
+      .toLowerCase();
+    return `error:${normalizedReason}`;
+  }
+  return String(eventType || "unknown");
+}
+
+export function evaluateAlertPolicy(
+  state,
+  causeKey,
+  pollingCfg,
+  nowMs = Date.now(),
+  eventType = null
+) {
+  const mode = pollingCfg?.alertRepeatMode || "once";
+  const sameCause = state?.lastAlertedKey
+    ? state.lastAlertedKey === causeKey
+    : Boolean(eventType && state?.lastAlertedEvent === eventType);
+
+  if (!sameCause || mode === "every_check") {
+    return { shouldAlert: true, cooldownRemainingSec: 0, suppressedReason: null };
+  }
+
+  if (mode === "cooldown") {
+    const cooldownSeconds = Math.max(0, Number(pollingCfg?.alertCooldownSeconds ?? 0));
+    if (cooldownSeconds === 0 || !state?.lastAlertedAt) {
+      return { shouldAlert: true, cooldownRemainingSec: 0, suppressedReason: null };
+    }
+    const elapsedMs = nowMs - state.lastAlertedAt;
+    const cooldownMs = cooldownSeconds * 1000;
+    if (elapsedMs >= cooldownMs) {
+      return { shouldAlert: true, cooldownRemainingSec: 0, suppressedReason: null };
+    }
+    return {
+      shouldAlert: false,
+      cooldownRemainingSec: Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000)),
+      suppressedReason: "cooldown",
+    };
+  }
+
+  return { shouldAlert: false, cooldownRemainingSec: 0, suppressedReason: "same_cause" };
+}
+
 export function shouldAlertAvailable(state, prevState, cooldownSeconds, nowMs = Date.now()) {
   if (prevState !== PageState.TASKS_AVAILABLE) {
     return true;

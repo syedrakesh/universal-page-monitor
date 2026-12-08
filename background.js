@@ -261,7 +261,45 @@ async function dispatchAlerts(event, notificationsCfg) {
   return outcomes;
 }
 
-async function findMonitoredTab(pageCfg, config, state) {
+async function focusTabAndWindow(tabId) {
+  if (tabId === null || tabId === undefined) return null;
+  const tab = await chrome.tabs.update(tabId, { active: true });
+  if (tab?.windowId !== undefined) {
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  return tab;
+}
+
+async function openOrCreateTab(
+  url,
+  { active = false, allowCreateWindow = active } = {}
+) {
+  try {
+    return await chrome.tabs.create({ url, active });
+  } catch (err) {
+    const wins =
+      (await chrome.windows?.getAll?.({ windowTypes: ["normal"] }).catch(() => [])) ||
+      [];
+    const targetWin = wins.find((w) => w.focused) || wins[0];
+    if (targetWin?.id !== undefined) {
+      return await chrome.tabs.create({ windowId: targetWin.id, url, active });
+    }
+    if (allowCreateWindow && typeof chrome.windows?.create === "function") {
+      const createdWin = await chrome.windows.create({ url, focused: active });
+      return createdWin?.tabs?.[0] || null;
+    }
+    throw new Error(
+      "No open Chrome browser window available to check tab."
+    );
+  }
+}
+
+async function findMonitoredTab(
+  pageCfg,
+  config,
+  state,
+  { allowCreateWindow = false } = {}
+) {
   const ps = state.pageStates[pageCfg.id] || structuredClone(DEFAULT_PAGE_STATE);
   const claimedByOthers = new Set();
   for (const [otherId, otherState] of Object.entries(state.pageStates)) {
@@ -295,7 +333,10 @@ async function findMonitoredTab(pageCfg, config, state) {
     return { tab: null, newlyCreated: false };
   }
 
-  const created = await chrome.tabs.create({ url: pageCfg.url, active: false });
+  const created = await openOrCreateTab(pageCfg.url, {
+    active: false,
+    allowCreateWindow,
+  });
   return { tab: created, newlyCreated: true };
 }
 
@@ -454,26 +495,39 @@ async function captureSettledSnapshot(
   return snapshot;
 }
 
-async function fetchSnapshot(pageCfg, config, state, isAborted = () => false) {
+async function fetchSnapshot(
+  pageCfg,
+  config,
+  state,
+  isAborted = () => false,
+  { manual = false } = {}
+) {
   const started = Date.now();
   const ps = state.pageStates[pageCfg.id];
-  const { tab, newlyCreated } = await findMonitoredTab(pageCfg, config, state);
-  if (!tab || tab.id === undefined) {
-    return {
-      requestedUrl: pageCfg.url,
-      finalUrl: pageCfg.url,
-      httpStatus: null,
-      title: "",
-      bodyText: "",
-      error: "No monitored tab open and autoOpenTab is disabled.",
-      elapsedMs: Date.now() - started,
-    };
-  }
-
-  ps.monitoredTabId = tab.id;
-  const timeoutMs = pageCfg.navigationTimeoutSeconds * 1000;
+  let tab = null;
 
   try {
+    const found = await findMonitoredTab(pageCfg, config, state, {
+      allowCreateWindow: manual,
+    });
+    tab = found.tab;
+    const newlyCreated = found.newlyCreated;
+
+    if (!tab || tab.id === undefined) {
+      return {
+        requestedUrl: pageCfg.url,
+        finalUrl: pageCfg.url,
+        httpStatus: null,
+        title: "",
+        bodyText: "",
+        error: "No monitored tab open and autoOpenTab is disabled.",
+        elapsedMs: Date.now() - started,
+      };
+    }
+
+    ps.monitoredTabId = tab.id;
+    const timeoutMs = pageCfg.navigationTimeoutSeconds * 1000;
+
     if (newlyCreated) {
       if (tab.status !== "complete") {
         await triggerAndWaitForTabLoad(
@@ -552,8 +606,9 @@ async function fetchSnapshot(pageCfg, config, state, isAborted = () => false) {
   } catch (err) {
     return {
       requestedUrl: pageCfg.url,
-      finalUrl: tab.url || pageCfg.url,
-      httpStatus: tabStatusMap.get(tab.id) ?? null,
+      finalUrl: tab?.url || pageCfg.url,
+      httpStatus:
+        tab?.id !== undefined ? (tabStatusMap.get(tab.id) ?? null) : null,
       title: "",
       bodyText: "",
       error: err?.message || String(err),
@@ -603,7 +658,9 @@ async function checkSinglePage(
   const prevState = ps.lastState;
   const wasPaused = Boolean(!manual && ps.paused);
 
-  let snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
+  let snapshot = await fetchSnapshot(pageCfg, config, state, isAborted, {
+    manual,
+  });
   if (isAborted()) return null;
   let result = classifySnapshot(snapshot, pageCfg);
 
@@ -626,10 +683,14 @@ async function checkSinglePage(
           isAborted
         );
       } catch {
-        snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
+        snapshot = await fetchSnapshot(pageCfg, config, state, isAborted, {
+          manual,
+        });
       }
     } else {
-      snapshot = await fetchSnapshot(pageCfg, config, state, isAborted);
+      snapshot = await fetchSnapshot(pageCfg, config, state, isAborted, {
+        manual,
+      });
     }
     if (isAborted()) return null;
     result = classifySnapshot(snapshot, pageCfg);
@@ -738,10 +799,7 @@ async function checkSinglePage(
     alertSuppressedReason = outcome.alertSuppressedReason;
     if (pageCfg.focusTabOnAvailable && ps.monitoredTabId) {
       try {
-        const tab = await chrome.tabs.update(ps.monitoredTabId, { active: true });
-        if (tab?.windowId !== undefined) {
-          await chrome.windows.update(tab.windowId, { focused: true });
-        }
+        await focusTabAndWindow(ps.monitoredTabId);
       } catch {
         // ignore
       }
@@ -1015,29 +1073,39 @@ async function performChecks({ manual = false, forceAll = false, targetPageId = 
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLL_ALARM) {
-    performChecks({ manual: false });
+    void performChecks({ manual: false }).catch((err) => {
+      console.error("Background alarm check failed:", err);
+    });
   }
 });
 
 chrome.notifications.onClicked.addListener(async (notificationId) => {
-  const { config, state } = await loadStorage();
-  const parts = String(notificationId).split("::");
-  const pageId = parts.length >= 2 ? parts[1] : null;
-  const page = config.pages.find((p) => p.id === pageId) || config.pages[0];
-  if (!page) return;
-  const ps = state.pageStates[page.id];
-  if (ps?.monitoredTabId) {
-    try {
-      const tab = await chrome.tabs.update(ps.monitoredTabId, { active: true });
-      if (tab?.windowId !== undefined) {
-        await chrome.windows.update(tab.windowId, { focused: true });
+  try {
+    const { config, state } = await loadStorage();
+    const parts = String(notificationId).split("::");
+    const pageId = parts.length >= 2 ? parts[1] : null;
+    const page = config.pages.find((p) => p.id === pageId) || config.pages[0];
+    if (!page) return;
+    const ps = state.pageStates[page.id];
+    if (ps?.monitoredTabId) {
+      try {
+        await focusTabAndWindow(ps.monitoredTabId);
+        return;
+      } catch {
+        // Tab closed; open fresh tab below
       }
-      return;
-    } catch {
-      // Tab closed; open fresh tab below
     }
+    const created = await openOrCreateTab(page.url, {
+      active: true,
+      allowCreateWindow: true,
+    });
+    if (ps && created?.id !== undefined) {
+      ps.monitoredTabId = created.id;
+      await saveState(config, state);
+    }
+  } catch (err) {
+    console.error("Notification click handler failed:", err);
   }
-  await chrome.tabs.create({ url: page.url, active: true });
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -1106,7 +1174,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         await scheduleNextAlarm(config, state);
         await saveState(config, state);
-        void performChecks({ manual: true, forceAll: true });
+        void performChecks({ manual: true, forceAll: true }).catch((err) => {
+          console.error("Start monitor check failed:", err);
+        });
         return { ok: true, started: true, config, state, checkInFlight };
       }
       case "STOP_MONITOR": {
@@ -1138,16 +1208,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           config.pages.find((p) => p.id === message.pageId) || config.pages[0];
         if (!page) return { ok: false, error: "Page not found" };
         const ps = state.pageStates[page.id];
-        const { tab } = await findMonitoredTab(page, config, state);
+        const { tab } = await findMonitoredTab(page, config, state, {
+          allowCreateWindow: true,
+        });
         if (tab?.id !== undefined) {
           ps.monitoredTabId = tab.id;
-          await chrome.tabs.update(tab.id, { active: true });
-          if (tab.windowId !== undefined) {
-            await chrome.windows.update(tab.windowId, { focused: true });
-          }
+          await focusTabAndWindow(tab.id);
         } else {
-          const created = await chrome.tabs.create({ url: page.url, active: true });
-          ps.monitoredTabId = created.id ?? null;
+          const created = await openOrCreateTab(page.url, {
+            active: true,
+            allowCreateWindow: true,
+          });
+          ps.monitoredTabId = created?.id ?? null;
         }
         await saveState(config, state);
         return { ok: true };
